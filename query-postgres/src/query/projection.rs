@@ -154,7 +154,7 @@ impl<P: Rebind, M: Mode> Rebind for OptionalRow<P, M> {
 }
 
 pub trait ProjectionExt: Projection + Sized {
-    fn map<T, F: Fn(Self::Output) -> T>(self, map: F) -> MappedProjection<Self, F> {
+    fn map_value<T, F: Fn(Self::Output) -> T>(self, map: F) -> MappedProjection<Self, F> {
         MappedProjection {
             projection: self,
             map: Arc::new(map),

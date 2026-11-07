@@ -2,9 +2,9 @@ pub mod decode;
 pub mod params;
 mod statement_cache;
 
-use std::{collections::HashMap, fmt, future::Future, num::NonZeroUsize, pin::pin};
+use std::{collections::HashMap, fmt, future::Future, num::NonZeroUsize, pin::pin, sync::Arc};
 
-use futures_util::{Stream, StreamExt, TryStreamExt};
+use futures_util::{FutureExt, Stream, StreamExt, TryStreamExt, future::lazy};
 use rel9::{
     Projection,
     query::{
@@ -15,7 +15,7 @@ use rel9::{
         select::{BoundSelect, Select, template::SelectTemplate},
     },
 };
-use ruxl::{Env, Fetch, FetchError, Request};
+use ruxl::{Env, FetchError, Request};
 use ruxl_postgres::{CardinalityError, FromRows};
 use tokio_postgres::Client;
 
@@ -23,9 +23,9 @@ use decode::{DecodeRow, RowDecoder};
 use params::BindParams;
 use statement_cache::StatementCache;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Error {
-    Executor(tokio_postgres::Error),
+    Executor(Arc<tokio_postgres::Error>),
     Cardinality(CardinalityError),
 }
 
@@ -43,7 +43,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Executor(error) => Some(error),
+            Self::Executor(error) => Some(error.as_ref()),
             Self::Cardinality(error) => Some(error),
         }
     }
@@ -51,7 +51,7 @@ impl std::error::Error for Error {
 
 impl From<tokio_postgres::Error> for Error {
     fn from(error: tokio_postgres::Error) -> Self {
-        Self::Executor(error)
+        Self::Executor(Arc::new(error))
     }
 }
 
@@ -89,10 +89,14 @@ impl Executor {
     }
 
     /// Pass sql to the internal [`tokio_postgres::Client::batch_execute`]
-    pub async fn batch_execute(&self, sql: impl AsRef<str>) -> Result<(), Error> {
-        self.client.batch_execute(sql.as_ref()).await?;
-
-        Ok(())
+    pub fn batch_execute(&self, sql: impl AsRef<str>) -> impl Future<Output = Result<(), Error>> {
+        let client = &self.client;
+        async move {
+            client
+                .batch_execute(sql.as_ref())
+                .await
+                .map_err(Error::from)
+        }
     }
 
     /// Executes a batch query template.
@@ -109,13 +113,16 @@ impl Executor {
         R::Fields: ArrayFields,
         <R::Fields as ArrayFields>::Arrays<'input>: BindParams,
     {
-        let reqs = reqs.into_iter();
-        let mut rows_by_req = HashMap::<_, Vec<V>>::with_capacity(reqs.size_hint().0);
-
-        let values = R::Fields::transpose(reqs.map(|req| {
-            rows_by_req.insert(req.clone(), Vec::new());
-            req.fields()
-        }));
+        // TODO: Remove this scope once rustc fixes https://github.com/rust-lang/rust/issues/128095
+        let (mut rows_by_req, values) = {
+            let reqs = reqs.into_iter();
+            let mut rows_by_req = HashMap::<_, Vec<V>>::with_capacity(reqs.size_hint().0);
+            let values = R::Fields::transpose(reqs.map(|req| {
+                rows_by_req.insert(req.clone(), Vec::new());
+                req.fields()
+            }));
+            (rows_by_req, values)
+        };
 
         let mut row_stream = pin!(self.query(query, &values).await?);
         while let Some((req, value)) = row_stream.try_next().await? {
@@ -130,51 +137,55 @@ impl Executor {
             .collect()
     }
 
-    /// Executes a query or fetch computation.
-    pub async fn run<R>(&self, computation: R) -> Result<R::Output, ExecError>
+    /// Executes a query.
+    pub fn run<R>(&self, computation: R) -> impl Future<Output = Result<R::Output, ExecError>>
     where
         R: Executable,
     {
-        computation.run_on(self).await
+        lazy(move |_| computation.run_on(self)).flatten()
     }
 
-    async fn query<'a, P, Input: ?Sized>(
+    fn query<'a, P, Input: ?Sized>(
         &self,
         query: &'a SelectTemplate<P, Input>,
         bound_values: &impl BindParams,
-    ) -> Result<impl Stream<Item = Result<<P as Projection>::Output, Error>> + 'a, Error>
+    ) -> impl Future<
+        Output = Result<impl Stream<Item = Result<<P as Projection>::Output, Error>> + 'a, Error>,
+    >
     where
         P: Projection,
         P::Fields: DecodeRow,
     {
-        let statement = query.statement();
-        let input_values = bound_values.params().collect::<Vec<_>>();
-        let parameters = statement
-            .params()
-            .iter()
-            .map(|param| input_values[param.index]);
+        let client = &self.client;
+        let statement_cache = &self.statement_cache;
+        async move {
+            let statement = query.statement();
+            let input_values = bound_values.params().collect::<Vec<_>>();
 
-        let prepared = self
-            .statement_cache
-            .prepare(&self.client, statement)
-            .await?;
+            let prepared = statement_cache.prepare(client, statement).await?;
 
-        let rows = self
-            .client
-            .query_raw(&prepared, parameters)
-            .await?
-            .map_err(Error::from);
+            let parameters = statement
+                .params()
+                .iter()
+                .map(|param| input_values[param.index]);
 
-        let projection = query.projection();
+            let rows = client
+                .query_raw(&prepared, parameters)
+                .await?
+                .map_err(Error::from);
 
-        Ok(
-            rows.map(move |row| -> Result<<P as Projection>::Output, Error> {
-                let row = row?;
-                let fields = P::Fields::decode(&mut RowDecoder::new(&row)).map_err(Error::from)?;
+            let projection = query.projection();
 
-                Ok(projection.from_fields(fields))
-            }),
-        )
+            Ok(
+                rows.map(move |row| -> Result<<P as Projection>::Output, Error> {
+                    let row = row?;
+                    let fields =
+                        P::Fields::decode(&mut RowDecoder::new(&row)).map_err(Error::from)?;
+
+                    Ok(projection.from_fields(fields))
+                }),
+            )
+        }
     }
 }
 
@@ -185,17 +196,6 @@ pub trait Executable {
     fn run_on(self, executor: &Executor) -> impl Future<Output = Result<Self::Output, ExecError>>;
 }
 
-impl<A> Executable for Fetch<Executor, A>
-where
-    A: 'static,
-{
-    type Output = A;
-
-    async fn run_on(self, executor: &Executor) -> Result<Self::Output, ExecError> {
-        Env::run(executor, self).await
-    }
-}
-
 impl<P> Executable for Select<P, ()>
 where
     P: Projection,
@@ -203,8 +203,8 @@ where
 {
     type Output = Vec<<P as Projection>::Output>;
 
-    async fn run_on(self, executor: &Executor) -> Result<Self::Output, ExecError> {
-        self.compile().run_on(executor).await
+    fn run_on(self, executor: &Executor) -> impl Future<Output = Result<Self::Output, ExecError>> {
+        lazy(move |_| self.compile().run_on(executor)).flatten()
     }
 }
 
@@ -215,13 +215,12 @@ where
 {
     type Output = Vec<<P as Projection>::Output>;
 
-    async fn run_on(self, executor: &Executor) -> Result<Self::Output, ExecError> {
+    fn run_on(self, executor: &Executor) -> impl Future<Output = Result<Self::Output, ExecError>> {
         BoundSelect {
             select: self,
             params: &(),
         }
         .run_on(executor)
-        .await
     }
 }
 
@@ -234,15 +233,17 @@ where
 {
     type Output = Vec<<P as Projection>::Output>;
 
-    async fn run_on(self, executor: &Executor) -> Result<Self::Output, ExecError> {
+    fn run_on(self, executor: &Executor) -> impl Future<Output = Result<Self::Output, ExecError>> {
         let BoundSelect { select, params } = self;
-        let values = params.values();
+        async move {
+            let values = params.values();
 
-        Ok(executor
-            .query(&select, &values)
-            .await?
-            .try_collect()
-            .await?)
+            Ok(executor
+                .query(&select, &values)
+                .await?
+                .try_collect()
+                .await?)
+        }
     }
 }
 

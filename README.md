@@ -39,9 +39,6 @@ pub struct PostTag {
 }
 ```
 
-The examples import `rel9::query::select` as `pg`.
-Calls such as `pg::from` and `pg::query` come from that module.
-
 ## Queries
 
 ### Select
@@ -224,8 +221,6 @@ LEFT JOIN LATERAL (
 ) AS t1(c0, c1) ON TRUE
 ```
 
-### Transform results
-
 ### Subqueries
 
 `pg::from` accepts another query as a subquery.
@@ -290,7 +285,38 @@ ORDER BY t0.c0
 
 #### Values
 
-Use `ProjectionExt::map` to transform the result.
+Use `project!` to select SQL expressions and map the decoded values into a plain Rust struct.
+It is shorthand for projecting a tuple and calling `map_value` on it.
+
+```rust
+use rel9_macro::project;
+
+#[derive(Debug)]
+struct PostHeading {
+    title: String,
+    author: String,
+}
+
+let headings = pg::from(posts_with_authors.clone())
+    .map(|post| project!(PostHeading {
+        title: post.title,
+        author: post.author_name,
+    }))
+    .compile();
+```
+
+The same query without `project!` is:
+
+```rust
+let headings = pg::from(posts_with_authors.clone())
+    .map(|post| {
+        (post.title, post.author_name)
+            .map_value(|(title, author)| PostHeading { title, author })
+    })
+    .compile();
+```
+
+When the query already returns a complete row, call `map_value` on that row:
 
 ```rust
 #[derive(Debug)]
@@ -304,7 +330,7 @@ pub struct PostView {
 let post_views = pg::from(posts_with_authors.clone())
     .order_by(|post| post.title().asc())
     .map(|post| {
-        post.map(|post: PostWithAuthor| PostView {
+        post.map_value(|post: PostWithAuthor| PostView {
             title: post.title,
             author: post.author_name,
             preview: post.body.chars().take(160).collect(),
@@ -346,9 +372,7 @@ WHERE t0."author_id" = $1
 
 ### Batch queries with UNNEST
 
-`pg::query::<[T], _>` creates array parameters.
-
-Use `unnest()` to convert them into rows.
+Use `pg::query::<[T], _>` to create array parameters, then use `unnest()` to convert them into rows:
 
 ```rust
 #[derive(QueryInput, Clone, PartialEq, Eq, Hash)]
@@ -380,29 +404,42 @@ INNER JOIN "post" AS t2 ON t2."id" = t1."post_id"
 ORDER BY t2."id"
 ```
 
-## Fetch
+## Ruxl
 
-Fetch is a scheduler similar to Haxl.
+Ruxl is a scheduler similar to [Haxl](https://github.com/meta/Haxl).
+The scheduler runtime will automatically batches and deduplicates requests and caches results by keys for a single run.
 
 ### API reference
 
 ```rust
-impl<E, A> Fetch<E, A> {
-    pub fn map<B>(self, f: impl FnOnce(A) -> B) -> Fetch<E, B>;
-    pub fn and_then<B>(self, f: impl FnOnce(A) -> Fetch<E, B>) -> Fetch<E, B>;
-    pub fn zip<B>(self, other: Fetch<E, B>) -> Fetch<E, (A, B)>;
-}
+pub async fn run<E: Env, A>(
+    env: &E,
+    computation: impl for<'a> AsyncFnOnce(&'a Cx<E>) -> A,
+) -> A;
 
-pub fn traverse<E, T, B>(
+pub fn traverse<T, U, E, F>(
     items: impl IntoIterator<Item = T>,
-    f: impl Fn(T) -> Fetch<E, B>,
-) -> Fetch<E, Vec<B>>;
+    f: impl FnMut(T) -> F,
+) -> impl Future<Output = Result<Vec<U>, E>>
+where
+    F: Future<Output = Result<U, E>>;
+
+impl<E: Env> Cx<E> {
+    pub fn fetch<R>(
+        &self,
+        req: R,
+    ) -> impl Future<Output = Result<R::Output, FetchError<E::Error>>> + Send + '_
+    where
+        E: DataSource<R>,
+        R: Request + 'static,
+        R::Output: Clone + Send + 'static;
+}
 ```
 
-The next example first loads posts for a tag, then loads each post author.
-
 ```rust
-use ruxl::{Request, fetch, traverse};
+use futures_util::try_join;
+use rel9_tokio_postgres::{Error, Executor};
+use ruxl::{Cx, FetchError, Request};
 
 impl Request for PostsByTag {
     type Output = Vec<Post>;
@@ -422,57 +459,62 @@ pub struct FeedPost {
     pub author: User,
 }
 
-let feed_posts = fetch(PostsByTag { tag_id: 1 }).and_then(|posts| {
-    traverse(posts, |post| {
-        fetch(UserById { id: post.author_id })
-            .map(|author| FeedPost { post, author })
-    })
-});
-```
+async fn feed_posts(cx: &Cx<Executor>) -> Result<Vec<FeedPost>, FetchError<Error>> {
+    let posts = cx.fetch(PostsByTag { tag_id: 1 }).await?;
+    ruxl::traverse(posts, async |post| {
+        let author = cx.fetch(UserById { id: post.author_id }).await?;
+        Ok(FeedPost { post, author })
+    }).await
+}
 
-The viewer and feed posts can load independently, so `zip` combines them.
-Then `map` builds the final value.
-
-```rust
 pub struct TagFeed {
     pub viewer: User,
     pub posts: Vec<FeedPost>,
 }
 
-let tag_feed = fetch(UserById { id: 42 })
-    .zip(feed_posts)
-    .map(|(viewer, posts)| TagFeed { viewer, posts });
+let tag_feed = ruxl::run(&executor, async |cx| {
+    let (viewer, posts) = try_join!(
+        cx.fetch(UserById { id: 42 }),
+        feed_posts(cx),
+    )?;
+    Ok::<_, FetchError<Error>>(TagFeed { viewer, posts })
+}).await?;
 ```
 
-Requests are batched and deduplicated during execution. 
+For example, if tag 1 has four posts and the author IDs of the posts are `[6, 7, 42, 7]`, the following pseudocode illustrates the request flow:
 
-Results preserve the input order and are cached for the duration of a single run.
+```text
+// Ruxl dispatches the viewer and posts requests as independent batches.
+batch(UserById, [42])
+batch(PostsByTag, [1])  // run concurrently with UserById
+
+posts = result(PostsByTag(1))  // [p1, p2, p3, p4]
+
+// traverse requests one author for each post.
+request(UserById(6), UserById(7), UserById(42), UserById(7))
+
+// Ruxl reuses the pending or cached user and deduplicates UserById(7).
+reuse(UserById(42))
+batch(UserById, [6, 7])
+
+// Once the lookups complete, the computation returns the feed.
+TagFeed {
+  viewer: User(42),
+  posts: [FeedPost(p1, User(6)),  FeedPost(p2, User(7)),
+          FeedPost(p3, User(42)),  FeedPost(p4, User(7))]
+}
+```
 
 ## Interpreting with tokio-postgres
 
-`Executor::run` can execute compiled queries and fetch computations.
-
-```rust
-use rel9_tokio_postgres::Executor;
-use tokio_postgres::NoTls;
-
-// ...
-let (client, connection) = tokio_postgres::connect(&database_url, NoTls).await?;
-// ...
-let executor = Executor::new(client);
-
-// run the compiled query
-let posts: Vec<Post> = executor.run(all_posts).await?;
-```
-
-### Fetch requests
-
-Implement `DataSource<T>` for the execution environment to interpret a request:
+Implement `ruxl::DataSource` for the `rel9_tokio_postgres::Executor`, 
+you use the same connection to executre direct queries or run `Ruxl` requests.
 
 ```rust
 use std::collections::HashMap;
+use rel9_tokio_postgres::{Error, Executor};
 use ruxl::DataSource;
-use rel9_tokio_postgres::Error;
+use tokio_postgres::NoTls;
 
 impl DataSource<PostsByTag> for Executor {
     async fn fetch<'a>(
@@ -498,4 +540,15 @@ impl DataSource<PostsByTag> for Executor {
     }
 }
 
+// ...
+let (client, connection) = tokio_postgres::connect(&database_url, NoTls).await?;
+// ...
+let executor = Executor::new(client);
+
+let all_posts = pg::from(Post::table()).compile();
+let posts: Vec<Post> = executor.run(all_posts).await?;
+
+let posts_by_tag: Vec<Vec<Post>> = ruxl::run(&executor, async |cx| {
+    ruxl::traverse([1, 2], |tag_id| cx.fetch(PostsByTag { tag_id })).await
+}).await?;
 ```

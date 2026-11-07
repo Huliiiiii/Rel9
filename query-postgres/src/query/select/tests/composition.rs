@@ -124,7 +124,8 @@ fn mapped_outputs_decode_from_source_fields() {
         let contacts = pg::from(User::table())
             .filter(|user| user.email().eq(input.email))
             .map(|user| {
-                (user.name, user.email).map(|(name, email)| format!("{prefix}{name} <{email}>"))
+                (user.name, user.email)
+                    .map_value(|(name, email)| format!("{prefix}{name} <{email}>"))
             });
         pg::from(pg::from(contacts)).clone()
     });
