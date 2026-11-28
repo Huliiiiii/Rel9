@@ -1471,7 +1471,6 @@ dependencies = [
  "lru",
  "parking_lot",
  "rel9",
- "rel9-core",
  "rel9-macro",
  "ruxl",
  "ruxl-postgres",

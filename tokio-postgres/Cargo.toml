@@ -4,16 +4,18 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+rel9.workspace = true
+ruxl.workspace = true
+ruxl-postgres.workspace = true
+
 fortuples.workspace = true
 futures-util.workspace = true
 lru.workspace = true
 parking_lot.workspace = true
-ruxl-postgres.workspace = true
-rel9.workspace = true
-ruxl.workspace = true
 tokio-postgres.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
-rel9-core.workspace = true
 rel9-macro.workspace = true
+
+tokio = { workspace = true, features = ["macros", "rt"] }

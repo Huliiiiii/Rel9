@@ -5,9 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
+rel9 = { path = "../../../query-postgres" }
+rel9-macro = { path = "../../../query-macro" }
+
 bigdecimal = "0.4.11"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
-rel9-macro = { path = "../../../query-macro" }
-rel9 = { path = "../../../query-postgres" }
 
 [workspace]

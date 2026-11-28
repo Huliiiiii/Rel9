@@ -6,15 +6,16 @@ publish = false
 license = "MIT OR Apache-2.0"
 
 [dev-dependencies]
+rel9.workspace = true
+rel9-macro.workspace = true
+rel9-tokio-postgres.workspace = true
+
 criterion = { workspace = true, features = ["async_tokio", "html_reports"] }
 diesel = { version = "2.3.13", default-features = false, features = ["postgres"] }
 futures-util.workspace = true
-rel9-macro.workspace = true
-rel9.workspace = true
-rel9-tokio-postgres.workspace = true
 sea-orm = { version = "2.0.2", default-features = false, features = ["macros", "sqlx-postgres", "runtime-tokio-rustls"] }
 sqlx = { version = "0.9.0", default-features = false, features = ["derive", "postgres", "runtime-tokio", "tls-rustls-ring"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-postgres.workspace = true
 
 [[bench]]
