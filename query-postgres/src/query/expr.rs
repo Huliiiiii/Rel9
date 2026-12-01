@@ -4,7 +4,7 @@ use rel9_core::types::ParamId;
 
 use super::{
     Erased,
-    comparison::ComparisonArg,
+    comparison::{ComparisonArg, NullLift2, Nullability},
     literal::Literal,
     operator::{BinaryOp, UnaryOp},
     params::{Param, ParamType, SqlType},
@@ -86,18 +86,16 @@ impl<T> Expr<T> {
         };
         Self::from_node(node)
     }
+}
 
-    pub fn nullable(self) -> Expr<Option<T>> {
-        self.cast()
-    }
-
-    fn compare(
+impl<L: Nullability> Expr<L> {
+    fn compare<R: Nullability<Base = L::Base>>(
         self,
         scalar: BinaryOp,
         any: BinaryOp,
         all: BinaryOp,
-        right: impl Into<ComparisonArg<T>>,
-    ) -> Expr<bool> {
+        right: impl Into<ComparisonArg<R>>,
+    ) -> Expr<NullLift2<bool, L, R>> {
         let (op, right): (BinaryOp, Expr) = match right.into() {
             ComparisonArg::Scalar(right) => (scalar, right.erase()),
             ComparisonArg::Any(right) => (any, right.erase()),
@@ -106,16 +104,66 @@ impl<T> Expr<T> {
         Expr::binary(op, self.erase(), right)
     }
 
-    pub fn eq(self, right: impl Into<ComparisonArg<T>>) -> Expr<bool> {
+    /// Compares values with SQL `=`.
+    ///
+    /// Use [`is_null`](Self::is_null) to test for `NULL`.
+    /// Use [`is_not_distinct_from`](Self::is_not_distinct_from) to treat two nulls as equal.
+    pub fn eq<R: Nullability<Base = L::Base>>(
+        self,
+        right: impl Into<ComparisonArg<R>>,
+    ) -> Expr<NullLift2<bool, L, R>> {
         self.compare(BinaryOp::Eq, BinaryOp::EqAny, BinaryOp::EqAll, right)
     }
 
-    pub fn gt(self, right: impl Into<ComparisonArg<T>>) -> Expr<bool> {
+    /// Compares values with SQL `IS NOT DISTINCT FROM`.
+    pub fn is_not_distinct_from<R: Nullability<Base = L::Base>>(
+        self,
+        right: impl Into<Expr<R>>,
+    ) -> Expr<bool> {
+        Expr::binary(
+            BinaryOp::IsNotDistinctFrom,
+            self.erase(),
+            right.into().erase(),
+        )
+    }
+
+    /// Compares values with SQL `>`.
+    pub fn gt<R: Nullability<Base = L::Base>>(
+        self,
+        right: impl Into<ComparisonArg<R>>,
+    ) -> Expr<NullLift2<bool, L, R>> {
         self.compare(BinaryOp::Gt, BinaryOp::GtAny, BinaryOp::GtAll, right)
     }
 
-    pub fn gte(self, right: impl Into<ComparisonArg<T>>) -> Expr<bool> {
+    /// Compares values with SQL `>=`.
+    pub fn gte<R: Nullability<Base = L::Base>>(
+        self,
+        right: impl Into<ComparisonArg<R>>,
+    ) -> Expr<NullLift2<bool, L, R>> {
         self.compare(BinaryOp::Gte, BinaryOp::GteAny, BinaryOp::GteAll, right)
+    }
+}
+
+impl<T> Expr<T> {
+    pub fn nullable(self) -> Expr<Option<T>> {
+        self.cast()
+    }
+
+    /// Tests a value with SQL `IS NULL`.
+    pub fn is_null(self) -> Expr<bool> {
+        self.unary(UnaryOp::IsNull)
+    }
+
+    /// Tests a value with SQL `IS NOT NULL`.
+    pub fn is_not_null(self) -> Expr<bool> {
+        self.unary(UnaryOp::IsNotNull)
+    }
+
+    fn unary<U>(self, op: UnaryOp) -> Expr<U> {
+        Expr::from_node(ExprNode::Unary {
+            op,
+            expr: self.erase(),
+        })
     }
 }
 
@@ -123,33 +171,33 @@ impl Expr<bool> {
     pub(crate) fn true_literal() -> Self {
         Self::from_node(ExprNode::Boolean(true))
     }
+}
 
-    pub(crate) fn is_not_null(self) -> Self {
-        Self::unary(UnaryOp::IsNotNull, self)
+impl<L: Nullability<Base = bool>> Expr<L> {
+    pub fn and<R: Nullability<Base = bool>>(self, right: Expr<R>) -> Expr<NullLift2<bool, L, R>> {
+        Expr::binary(BinaryOp::And, self.erase(), right.erase())
     }
 
-    pub fn and(self, right: Self) -> Self {
-        Self::binary(BinaryOp::And, self.erase(), right.erase())
-    }
-
-    pub fn or(self, right: Self) -> Self {
-        Self::binary(BinaryOp::Or, self.erase(), right.erase())
+    pub fn or<R: Nullability<Base = bool>>(self, right: Expr<R>) -> Expr<NullLift2<bool, L, R>> {
+        Expr::binary(BinaryOp::Or, self.erase(), right.erase())
     }
 
     pub fn not(self) -> Self {
-        Self::unary(UnaryOp::Not, self)
+        self.unary(UnaryOp::Not)
     }
 
-    fn unary(op: UnaryOp, expr: Self) -> Self {
-        Self::from_node(ExprNode::Unary {
-            op,
-            expr: expr.erase(),
-        })
+    /// Tests a boolean expression with SQL `IS TRUE`.
+    pub fn is_true(self) -> Expr<bool> {
+        self.unary(UnaryOp::IsTrue)
     }
 }
 
-impl Expr<String> {
-    pub fn like(self, pattern: impl Into<ComparisonArg<String>>) -> Expr<bool> {
+impl<L: Nullability<Base = String>> Expr<L> {
+    /// Compares text against a pattern with SQL `LIKE`.
+    pub fn like<R: Nullability<Base = String>>(
+        self,
+        pattern: impl Into<ComparisonArg<R>>,
+    ) -> Expr<NullLift2<bool, L, R>> {
         self.compare(
             BinaryOp::Like,
             BinaryOp::LikeAny,

@@ -1,12 +1,15 @@
 mod support;
 
-use rel9::{Expr, query::select as pg};
-use rel9_macro::table;
-use rel9_tokio_postgres::ExecError;
+use rel9::{
+    Expr,
+    query::{all, any, select as pg},
+};
+use rel9_macro::{QueryInput, table};
+use rel9_tokio_postgres::{Error, ExecError, Executor};
 
 use support::{schema::User, seeded_executor};
 
-#[table(name = "user_labels", derive(Clone, Debug, PartialEq, Eq))]
+#[table(name = "user_labels")]
 struct UserLabel {
     user_id: i32,
     label: Option<String>,
@@ -35,6 +38,151 @@ async fn literal_projections_decode_to_their_original_values() -> Result<(), Exe
         [(i16::MIN, 7, f32::NEG_INFINITY, -0.0, None, text, bytes)]
     );
     assert!(rows[0].3.is_sign_negative());
+    Ok(())
+}
+
+async fn user_label_executor() -> Result<Executor, Error> {
+    let executor = support::connection::executor().await?;
+    executor
+        .batch_execute(
+            "CREATE TEMP TABLE user_labels (user_id integer, label text);
+             INSERT INTO user_labels VALUES (1, NULL), (2, 'primary'), (3, 'other');",
+        )
+        .await?;
+    Ok(executor)
+}
+
+#[tokio::test]
+async fn only_null_safe_equality_matches_two_nulls() -> Result<(), ExecError> {
+    #[derive(QueryInput)]
+    struct Filter {
+        label: Option<String>,
+    }
+
+    let executor = user_label_executor().await?;
+    let query = pg::query::<Filter, _>(|input| {
+        pg::from(UserLabel::table())
+            .order_by(|row| row.user_id().asc())
+            .map(|row| {
+                (
+                    row.label().eq(input.label),
+                    row.label.is_not_distinct_from(input.label),
+                )
+            })
+    })
+    .compile();
+
+    let missing = Filter { label: None };
+    let primary = Filter {
+        label: Some("primary".to_owned()),
+    };
+    assert_eq!(
+        executor.run(query.bind(&missing)).await?,
+        [(None, true), (None, false), (None, false)]
+    );
+    assert_eq!(
+        executor.run(query.bind(&primary)).await?,
+        [(None, false), (Some(true), true), (Some(false), false)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn null_elements_can_make_any_and_all_unknown() -> Result<(), ExecError> {
+    #[derive(QueryInput)]
+    struct Filter {
+        ids: Vec<Option<i32>>,
+    }
+
+    let executor = seeded_executor().await?;
+    let query = pg::query::<Filter, _>(|input| {
+        pg::from(User::table())
+            .order_by(|user| user.id().asc())
+            .limit(2)
+            .map(|user| (user.id().eq(any(input.ids)), user.id.eq(all(input.ids))))
+    })
+    .compile();
+
+    let filter = Filter {
+        ids: vec![None, Some(1)],
+    };
+    assert_eq!(
+        executor.run(query.bind(&filter)).await?,
+        [(Some(true), None), (None, Some(false))]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn combining_a_label_match_with_an_id_check_can_yield_unknown() -> Result<(), ExecError> {
+    let executor = user_label_executor().await?;
+    let query = pg::from(UserLabel::table())
+        .order_by(|row| row.user_id().asc())
+        .map(|row| {
+            let matches = row.label().like("p%");
+            (
+                matches.clone().and(row.user_id().eq(1)),
+                row.user_id.eq(3).or(matches),
+            )
+        });
+
+    assert_eq!(
+        executor.run(query).await?,
+        [
+            (None, None),
+            (Some(false), Some(true)),
+            (Some(false), Some(true)),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn filtering_for_equality_with_null_returns_no_rows() -> Result<(), ExecError> {
+    let executor = user_label_executor().await?;
+    let query = pg::from(UserLabel::table())
+        .filter(|row| row.label().eq(None))
+        .map(|row| row.user_id);
+
+    assert!(executor.run(query).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn negating_after_is_true_includes_unknown_rows() -> Result<(), ExecError> {
+    let executor = user_label_executor().await?;
+    let labels = pg::from(UserLabel::table())
+        .order_by(|row| row.user_id().asc())
+        .map(|row| (row.user_id, row.label.gte("primary")));
+    let is_false = labels
+        .clone()
+        .filter(|(_, predicate)| predicate.clone().not().is_true());
+    let is_not_true = labels.filter(|(_, predicate)| predicate.clone().is_true().not());
+
+    assert_eq!(executor.run(is_false).await?, [(3, Some(false))]);
+    assert_eq!(
+        executor.run(is_not_true).await?,
+        [(1, None), (3, Some(false))]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_null_safe_equality_joins_two_null_labels() -> Result<(), ExecError> {
+    let executor = user_label_executor().await?;
+    let equal = pg::from(UserLabel::table())
+        .join(UserLabel::table())
+        .on(|left, right| left.label().eq(right.label()))
+        .order_by(|(left, _)| left.user_id().asc())
+        .map(|(left, right)| (left.user_id, right.user_id));
+    let null_safe = pg::from(UserLabel::table())
+        .join(UserLabel::table())
+        .on(|left, right| left.label().is_not_distinct_from(right.label()))
+        .order_by(|(left, _)| left.user_id().asc())
+        .map(|(left, right)| (left.user_id, right.user_id));
+
+    assert_eq!(executor.run(equal).await?, [(2, 2), (3, 3)]);
+    assert_eq!(executor.run(null_safe).await?, [(1, 1), (2, 2), (3, 3)]);
     Ok(())
 }
 

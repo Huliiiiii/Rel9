@@ -38,14 +38,16 @@ pub(in crate::query) trait ParamType: sealed::Sealed {
 
 pub(in crate::query) trait ArrayElement: ParamType {}
 
+impl<T: ArrayElement> sealed::Sealed for Vec<T> {}
+
+impl<T: ArrayElement> ParamType for Vec<T> {
+    fn ty() -> SqlType {
+        SqlType::Array(Box::new(T::ty()))
+    }
+}
+
 macro_rules! sql_params {
-    (
-        $(
-            $ty:ty =>
-                $sql:expr,
-                $array_input:ident;
-        )+
-    ) => {
+    ($($ty:ty => $sql:expr;)+) => {
         $(
             impl sealed::Sealed for $ty {}
 
@@ -66,31 +68,17 @@ macro_rules! sql_params {
             }
 
             impl ArrayElement for Option<$ty> {}
-
-            sql_params!(@array_input $array_input, $ty, $sql);
         )+
     };
-
-    (@array_input array, $ty:ty, $sql:expr) => {
-        impl sealed::Sealed for Vec<$ty> {}
-
-        impl ParamType for Vec<$ty> {
-            fn ty() -> SqlType {
-                SqlType::Array(Box::new($sql))
-            }
-        }
-    };
-
-    (@array_input no_array, $ty:ty, $sql:expr) => {};
 }
 
 sql_params! {
-    bool => SqlType::Bool, array;
-    i16 => SqlType::Int2, array;
-    i32 => SqlType::Int4, array;
-    i64 => SqlType::Int8, array;
-    f32 => SqlType::Float4, array;
-    f64 => SqlType::Float8, array;
-    String => SqlType::Text, array;
-    Vec<u8> => SqlType::Bytea, no_array;
+    bool => SqlType::Bool;
+    i16 => SqlType::Int2;
+    i32 => SqlType::Int4;
+    i64 => SqlType::Int8;
+    f32 => SqlType::Float4;
+    f64 => SqlType::Float8;
+    String => SqlType::Text;
+    Vec<u8> => SqlType::Bytea;
 }

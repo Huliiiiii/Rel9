@@ -1,7 +1,9 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum UnaryOp {
     Not,
+    IsNull,
     IsNotNull,
+    IsTrue,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,6 +13,7 @@ pub(crate) enum BinaryOp {
     And,
     Or,
     Eq,
+    IsNotDistinctFrom,
     EqAny,
     EqAll,
     Gt,

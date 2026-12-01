@@ -230,15 +230,26 @@ impl Renderer {
                     self.render_expr(expr, scope);
                     self.sql.push(')');
                 }
+                UnaryOp::IsNull => {
+                    self.render_operand(expr, scope);
+                    self.sql.push_str(" IS NULL");
+                }
                 UnaryOp::IsNotNull => {
                     self.render_operand(expr, scope);
                     self.sql.push_str(" IS NOT NULL");
+                }
+                UnaryOp::IsTrue => {
+                    self.render_operand(expr, scope);
+                    self.sql.push_str(" IS TRUE");
                 }
             },
             ExprNode::Binary { op, left, right } => match op {
                 BinaryOp::Add => self.render_infix(" + ", left, right, scope),
                 BinaryOp::Sub => self.render_infix(" - ", left, right, scope),
                 BinaryOp::Eq => self.render_infix(" = ", left, right, scope),
+                BinaryOp::IsNotDistinctFrom => {
+                    self.render_infix(" IS NOT DISTINCT FROM ", left, right, scope)
+                }
                 BinaryOp::Gt => self.render_infix(" > ", left, right, scope),
                 BinaryOp::Gte => self.render_infix(" >= ", left, right, scope),
                 BinaryOp::Like => self.render_infix(" LIKE ", left, right, scope),

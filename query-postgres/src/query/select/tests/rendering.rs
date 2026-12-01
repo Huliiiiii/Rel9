@@ -60,6 +60,67 @@ fn boolean_connectives_are_grouped() {
 }
 
 #[test]
+fn filters_skip_absent_conditions_but_render_null_conditions() {
+    #[rel9_macro::table]
+    struct Article {
+        published: Option<bool>,
+    }
+
+    let query = |condition: Option<Expr<Option<bool>>>| {
+        pg::from(Article::table())
+            .filter(|article| article.published())
+            .filter(|_| condition)
+            .compile()
+    };
+
+    assert_eq!(
+        query(None).statement().sql(),
+        r#"SELECT t0."published" FROM "article" AS t0 WHERE t0."published""#
+    );
+    assert_eq!(
+        query(Some(Expr::from(None))).statement().sql(),
+        r#"SELECT t0."published" FROM "article" AS t0 WHERE t0."published" AND NULL::boolean"#
+    );
+}
+
+#[test]
+fn comparisons_infer_the_integer_type_from_a_nullable_column() {
+    #[rel9_macro::table]
+    struct Exam {
+        score: Option<i64>,
+    }
+
+    let query = pg::from(Exam::table())
+        .map(|exam| (exam.score().gte(60), exam.score.is_not_distinct_from(100)))
+        .compile();
+
+    assert_eq!(
+        query.statement().sql(),
+        r#"SELECT t0."score" >= (60)::bigint, t0."score" IS NOT DISTINCT FROM (100)::bigint FROM "exam" AS t0"#
+    );
+}
+
+#[test]
+fn nullable_equality_and_null_checks_use_distinct_sql_predicates() {
+    let query = pg::from(Foo::table())
+        .map(|foo| {
+            let name = foo.name.nullable();
+            (
+                name.clone().eq(None),
+                name.clone().is_not_distinct_from(None),
+                name.clone().is_null(),
+                name.is_not_null(),
+            )
+        })
+        .compile();
+
+    assert_eq!(
+        query.statement().sql(),
+        r#"SELECT t0."name" = NULL::text, t0."name" IS NOT DISTINCT FROM NULL::text, t0."name" IS NULL, t0."name" IS NOT NULL FROM "foo" AS t0"#
+    );
+}
+
+#[test]
 fn subtraction_preserves_a_nested_right_operand() {
     let query = pg::from(Foo::table())
         .map(|foo| foo.id() - (foo.id() - 1))

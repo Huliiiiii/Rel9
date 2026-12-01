@@ -3,6 +3,7 @@ use std::marker::PhantomData;
 use crate::query::{
     Expr, Projection,
     ast::{self, FromClause, JoinKind, SelectBody},
+    comparison::Nullability,
     projection::OptionalRow,
     source::Source,
 };
@@ -14,7 +15,10 @@ pub struct Join<L, R, I: ?Sized = ()> {
 }
 
 impl<L: Projection, R: Projection, I: ?Sized> Join<L, R, I> {
-    pub fn on(self, predicate: impl FnOnce(&L, &R) -> Expr<bool>) -> Select<(L, R), I> {
+    pub fn on<B: Nullability<Base = bool>>(
+        self,
+        predicate: impl FnOnce(&L, &R) -> Expr<B>,
+    ) -> Select<(L, R), I> {
         self.inputs
             .finish_on(predicate, |left, right| (left, right))
     }
@@ -26,9 +30,9 @@ pub struct LeftJoin<L, R, I: ?Sized = ()> {
 }
 
 impl<L: Projection, R: Projection, I: ?Sized> LeftJoin<L, R, I> {
-    pub fn on(
+    pub fn on<B: Nullability<Base = bool>>(
         self,
-        predicate: impl FnOnce(&L, &R) -> Expr<bool>,
+        predicate: impl FnOnce(&L, &R) -> Expr<B>,
     ) -> Select<(L, OptionalRow<R>), I> {
         self.inputs.finish_on(predicate, |left, right| {
             (left, OptionalRow::new(self.tag, right))
@@ -45,9 +49,9 @@ pub struct RightJoin<L, R, I: ?Sized = ()> {
 }
 
 impl<L: Projection, R: Projection, I: ?Sized> RightJoin<L, R, I> {
-    pub fn on(
+    pub fn on<B: Nullability<Base = bool>>(
         self,
-        predicate: impl FnOnce(&L, &R) -> Expr<bool>,
+        predicate: impl FnOnce(&L, &R) -> Expr<B>,
     ) -> Select<(OptionalRow<L>, R), I> {
         self.inputs.finish_on(
             |(_, left), right| predicate(left, right),
@@ -62,9 +66,9 @@ pub struct FullJoin<L, R, I: ?Sized = ()> {
 }
 
 impl<L: Projection, R: Projection, I: ?Sized> FullJoin<L, R, I> {
-    pub fn on(
+    pub fn on<B: Nullability<Base = bool>>(
         self,
-        predicate: impl FnOnce(&L, &R) -> Expr<bool>,
+        predicate: impl FnOnce(&L, &R) -> Expr<B>,
     ) -> Select<(OptionalRow<L>, OptionalRow<R>), I> {
         self.inputs.finish_on(
             |(_, left), right| predicate(left, right),
@@ -96,9 +100,9 @@ impl<L: Projection, R: Projection, I: ?Sized> JoinInputs<L, R, I> {
         (Self { right, ..self }, tag)
     }
 
-    fn finish_on<O: Projection>(
+    fn finish_on<B: Nullability<Base = bool>, O: Projection>(
         self,
-        predicate: impl FnOnce(&L, &R) -> Expr<bool>,
+        predicate: impl FnOnce(&L, &R) -> Expr<B>,
         output: impl FnOnce(L, R) -> O,
     ) -> Select<O, I> {
         let Select {
