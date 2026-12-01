@@ -30,7 +30,7 @@ impl<P> Source<P> {
 impl<P: Projection> Source<P> {
     pub(super) fn project(from: FromClause, projection: P) -> Self {
         let mut exprs = Vec::new();
-        projection.visit_fields(&mut |expr: &Expr| exprs.push(expr.clone()));
+        projection.visit_fields(&mut |expr: Expr| exprs.push(expr));
 
         let relation = Relation::project(from, exprs);
         let projection = relation.bind_at(&projection, 0);
@@ -81,7 +81,7 @@ impl<P: Projection> From<Select<P, ()>> for Source<P> {
             body, projection, ..
         } = query;
         let mut exprs = Vec::new();
-        projection.visit_fields(&mut |expr: &Expr| exprs.push(expr.clone()));
+        projection.visit_fields(&mut |expr: Expr| exprs.push(expr));
 
         let ast = super::ast::SelectAst {
             body,

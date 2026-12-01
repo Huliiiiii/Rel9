@@ -26,9 +26,9 @@ impl<F: FnMut(&Ident)> FieldVisitor<mode::Name> for F {
     }
 }
 
-impl<F: FnMut(&Expr)> FieldVisitor<mode::Expr> for F {
+impl<F: FnMut(Expr)> FieldVisitor<mode::Expr> for F {
     fn visit<T>(&mut self, field: &Expr<T>) {
-        self(&field.clone().erase());
+        self(field.clone().erase());
     }
 }
 

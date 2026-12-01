@@ -13,7 +13,7 @@ pub trait Projection: Columns<mode::Expr, Rebound<mode::Expr> = Self> {
 
     fn to_exprs(&self) -> Vec<Expr> {
         let mut exprs = Vec::new();
-        self.visit_fields(&mut |expr: &Expr| exprs.push(expr.clone()));
+        self.visit_fields(&mut |expr: Expr| exprs.push(expr));
         exprs
     }
 
