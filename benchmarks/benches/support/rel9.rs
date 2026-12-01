@@ -2,7 +2,10 @@ use std::collections::HashMap;
 
 use criterion::{BenchmarkGroup, BenchmarkId, Criterion, measurement::WallTime};
 use rel9::query::{
-    any, mode, projection::OptionalRow, select as pg, select::template::SelectTemplate,
+    any, mode,
+    projection::OptionalRow,
+    select as pg,
+    template::{Rows, Template},
 };
 use rel9_macro::{QueryInput, table};
 use rel9_tokio_postgres::Executor;
@@ -44,25 +47,25 @@ struct HairColor {
     hair_color: Option<String>,
 }
 
-fn users() -> SelectTemplate<User<mode::Expr>> {
+fn users() -> Template<Rows<User<mode::Expr>>> {
     pg::from(User::table()).compile()
 }
 
-fn posts() -> SelectTemplate<Post<mode::Expr>, Ids> {
+fn posts() -> Template<Rows<Post<mode::Expr>>, Ids> {
     pg::query::<Ids, _>(|input| {
         pg::from(Post::table()).filter(|post| post.user_id().eq(any(input.ids)))
     })
     .compile()
 }
 
-fn comments() -> SelectTemplate<Comment<mode::Expr>, Ids> {
+fn comments() -> Template<Rows<Comment<mode::Expr>>, Ids> {
     pg::query::<Ids, _>(|input| {
         pg::from(Comment::table()).filter(|comment| comment.post_id().eq(any(input.ids)))
     })
     .compile()
 }
 
-fn users_with_posts() -> SelectTemplate<(User<mode::Expr>, OptionalRow<Post<mode::Expr>>), HairColor>
+fn users_with_posts() -> Template<Rows<(User<mode::Expr>, OptionalRow<Post<mode::Expr>>)>, HairColor>
 {
     pg::query::<HairColor, _>(|input| {
         pg::from(User::table())
@@ -175,9 +178,9 @@ pub fn trivial(
 
 async fn load_associations(
     executor: &Executor,
-    users: &SelectTemplate<User<mode::Expr>>,
-    posts: &SelectTemplate<Post<mode::Expr>, Ids>,
-    comments: &SelectTemplate<Comment<mode::Expr>, Ids>,
+    users: &Template<Rows<User<mode::Expr>>>,
+    posts: &Template<Rows<Post<mode::Expr>>, Ids>,
+    comments: &Template<Rows<Comment<mode::Expr>>, Ids>,
 ) -> Associations {
     let users = executor.run(users.clone()).await.unwrap();
     let ids = Ids {

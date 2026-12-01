@@ -1,10 +1,9 @@
 mod dsl;
 mod join;
-pub mod template;
 #[cfg(test)]
 mod tests;
 
-pub use super::{predicate, source};
+pub use super::{Parameterize, predicate, query, source};
 pub use join::{FullJoin, Join, LeftJoin, RightJoin};
 
 use std::{marker::PhantomData, sync::Arc};
@@ -13,29 +12,18 @@ use super::{
     Expr, Projection,
     ast::{SelectAst, SelectBody},
     compile,
-    params::{InputScope, QueryInput},
+    params::InputScope,
     relation::Relation,
     source::Source,
+    template::{Rows, Template},
 };
-use template::SelectTemplate;
 
-pub fn query<I: QueryInput + ?Sized, P>(
-    build: impl FnOnce(I::Params) -> Select<P>,
-) -> Select<P, I> {
-    let input_scope = InputScope::new();
-    let Select {
-        body,
-        projection,
-        input_scope: _,
-        _input: _,
-    } = build(I::params(input_scope));
-
-    Select {
-        body,
-        projection,
-        input_scope: Some(input_scope),
-        _input: PhantomData,
-    }
+#[derive_where::derive_where(Debug; Projection: std::fmt::Debug)]
+pub struct Select<Projection, Input: ?Sized = ()> {
+    pub(crate) body: SelectBody,
+    pub(crate) projection: Projection,
+    pub(crate) input_scope: Option<InputScope>,
+    pub(crate) _input: PhantomData<fn(&Input)>,
 }
 
 pub fn from<T>(source: impl Into<Source<T>>) -> Select<T> {
@@ -52,16 +40,24 @@ pub fn from<T>(source: impl Into<Source<T>>) -> Select<T> {
     }
 }
 
-#[derive_where::derive_where(Debug; Projection: std::fmt::Debug)]
-pub struct Select<Projection, Input: ?Sized = ()> {
-    pub(crate) body: SelectBody,
-    pub(crate) projection: Projection,
-    pub(crate) input_scope: Option<InputScope>,
-    pub(crate) _input: PhantomData<fn(&Input)>,
+impl<P> Parameterize for Select<P> {
+    type Parameterized<I: ?Sized> = Select<P, I>;
+
+    fn parameterized<I: ?Sized>(self, input_scope: InputScope) -> Select<P, I> {
+        Select {
+            body: self.body,
+            projection: self.projection,
+            input_scope: Some(input_scope),
+            _input: PhantomData,
+        }
+    }
 }
 
 impl<P: Projection, Input: ?Sized> Select<P, Input> {
-    pub fn compile(self) -> SelectTemplate<P, Input> {
+    /// # Panics
+    ///
+    /// Panics if an expression references a column outside its scope or a parameter from outside this query's input.
+    pub fn compile(self) -> Template<Rows<P>, Input> {
         let Self {
             body,
             projection,
@@ -76,17 +72,8 @@ impl<P: Projection, Input: ?Sized> Select<P, Input> {
             },
             input_scope,
         );
-        SelectTemplate {
-            statement: Arc::new(statement),
-            projection: Arc::new(projection),
-            _input: PhantomData,
-        }
+        Template::new(statement, Rows(Arc::new(projection)))
     }
-}
-
-pub struct BoundSelect<'a, Projection, Input: ?Sized> {
-    pub select: SelectTemplate<Projection, Input>,
-    pub params: &'a Input,
 }
 
 impl<P: Projection> From<Select<P, ()>> for Source<P> {

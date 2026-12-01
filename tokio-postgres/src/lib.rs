@@ -12,7 +12,8 @@ use rel9::{
             QueryInput,
             record::{ArrayFields, InputRecord},
         },
-        select::{BoundSelect, Select, template::SelectTemplate},
+        select::Select,
+        template::{BoundTemplate, Rows, Template},
     },
 };
 use ruxl::{Env, FetchError, Request};
@@ -99,12 +100,12 @@ impl Executor {
         }
     }
 
-    /// Executes a batch query template.
+    /// Executes a batch statement and groups its returned rows by request.
     ///
     /// `reqs` must be unique.
     pub async fn fetch_batch<'input, R, V>(
         &self,
-        query: &SelectTemplate<impl Projection<Output = (R, V), Fields: DecodeRow>, [R]>,
+        query: &Template<Rows<impl Projection<Output = (R, V), Fields: DecodeRow>>, [R]>,
         reqs: impl IntoIterator<Item = &'input R>,
     ) -> Result<HashMap<R, R::Output>, Error>
     where
@@ -147,7 +148,7 @@ impl Executor {
 
     fn query<'a, P, Input: ?Sized>(
         &self,
-        query: &'a SelectTemplate<P, Input>,
+        template: &'a Template<Rows<P>, Input>,
         bound_values: &impl BindParams,
     ) -> impl Future<
         Output = Result<impl Stream<Item = Result<<P as Projection>::Output, Error>> + 'a, Error>,
@@ -159,7 +160,7 @@ impl Executor {
         let client = &self.client;
         let statement_cache = &self.statement_cache;
         async move {
-            let statement = query.statement();
+            let statement = template.statement();
             let parameters = ordered_params(statement, bound_values);
             let prepared = statement_cache.prepare(client, statement).await?;
 
@@ -168,8 +169,7 @@ impl Executor {
                 .await?
                 .map_err(Error::from);
 
-            let projection = query.projection();
-
+            let projection = template.projection();
             Ok(
                 rows.map(move |row| -> Result<<P as Projection>::Output, Error> {
                     let row = row?;
@@ -202,23 +202,22 @@ where
     }
 }
 
-impl<P> Executable for SelectTemplate<P, ()>
+impl<QueryResult> Executable for Template<QueryResult, ()>
 where
-    P: Projection,
-    P::Fields: DecodeRow,
+    BoundTemplate<'static, QueryResult, ()>: Executable,
 {
-    type Output = Vec<<P as Projection>::Output>;
+    type Output = <BoundTemplate<'static, QueryResult, ()> as Executable>::Output;
 
     fn run_on(self, executor: &Executor) -> impl Future<Output = Result<Self::Output, ExecError>> {
-        BoundSelect {
-            select: self,
+        BoundTemplate {
+            template: self,
             params: &(),
         }
         .run_on(executor)
     }
 }
 
-impl<'input, P, Input: ?Sized> Executable for BoundSelect<'input, P, Input>
+impl<'input, P, Input: ?Sized> Executable for BoundTemplate<'input, Rows<P>, Input>
 where
     P: Projection,
     Input: QueryInput,
@@ -228,12 +227,12 @@ where
     type Output = Vec<<P as Projection>::Output>;
 
     fn run_on(self, executor: &Executor) -> impl Future<Output = Result<Self::Output, ExecError>> {
-        let BoundSelect { select, params } = self;
+        let BoundTemplate { template, params } = self;
         async move {
             let values = params.values();
 
             Ok(executor
-                .query(&select, &values)
+                .query(&template, &values)
                 .await?
                 .try_collect()
                 .await?)

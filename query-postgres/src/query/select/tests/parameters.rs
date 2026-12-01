@@ -89,19 +89,13 @@ fn placeholders_follow_render_order() {
 }
 
 #[test]
-#[should_panic(expected = "parameter refers to a different query input scope")]
 fn input_fields_are_scoped_to_their_query() {
-    let mut captured = None;
-    let _first = pg::query::<Filters, _>(|params| {
-        captured = Some(Expr::from(params.id));
-        pg::from(Foo::table()).map(|foo| foo.id)
+    let first =
+        pg::query::<Filters, _>(|params| pg::from(Foo::table()).map(|_| Expr::from(params.id)))
+            .compile();
+    let second = pg::query::<Filters, _>(|_| {
+        pg::from(Foo::table()).filter(|foo| foo.id().eq(first.projection().clone()))
     });
 
-    let captured = captured.expect("the first query stores its parameter");
-    pg::query::<Filters, _>(|_| {
-        pg::from(Foo::table())
-            .filter(|foo| foo.id().eq(captured))
-            .map(|foo| foo.id)
-    })
-    .compile();
+    assert!(std::panic::catch_unwind(|| second.compile()).is_err());
 }

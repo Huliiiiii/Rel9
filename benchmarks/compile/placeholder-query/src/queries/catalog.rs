@@ -1,5 +1,8 @@
 use bigdecimal::BigDecimal;
-use rel9::query::{Expr, OptionalRow, any, mode, select as pg, select::template::SelectTemplate};
+use rel9::query::{
+    Expr, OptionalRow, any, mode, select as pg,
+    template::{Rows, Template},
+};
 use rel9_macro::{QueryInput, row};
 
 use super::{ActorFilter, CategoryFilter, FilmFilter, LanguageFilter, StoreFilter};
@@ -36,7 +39,7 @@ pub struct CatalogEntry {
     pub category_name: String,
 }
 
-pub fn films_by_language() -> SelectTemplate<Film<mode::Expr>, LanguageFilter> {
+pub fn films_by_language() -> Template<Rows<Film<mode::Expr>>, LanguageFilter> {
     pg::query::<LanguageFilter, _>(|input| {
         pg::from(Film::table())
             .filter(|film| film.language_id().eq(input.language_id))
@@ -47,7 +50,7 @@ pub fn films_by_language() -> SelectTemplate<Film<mode::Expr>, LanguageFilter> {
     .compile()
 }
 
-pub fn films_with_language() -> SelectTemplate<FilmLanguage<mode::Expr>> {
+pub fn films_with_language() -> Template<Rows<FilmLanguage<mode::Expr>>> {
     pg::from(Film::table())
         .join(Language::table())
         .on(|film, language| film.language_id().eq(language.language_id()))
@@ -62,7 +65,7 @@ pub fn films_with_language() -> SelectTemplate<FilmLanguage<mode::Expr>> {
         .compile()
 }
 
-pub fn films_by_actor() -> SelectTemplate<FilmListing<mode::Expr>, ActorFilter> {
+pub fn films_by_actor() -> Template<Rows<FilmListing<mode::Expr>>, ActorFilter> {
     pg::query::<ActorFilter, _>(|input| {
         pg::from(Film::table())
             .join(FilmActor::table())
@@ -79,7 +82,7 @@ pub fn films_by_actor() -> SelectTemplate<FilmListing<mode::Expr>, ActorFilter> 
     .compile()
 }
 
-pub fn films_by_category() -> SelectTemplate<FilmListing<mode::Expr>, CategoryFilter> {
+pub fn films_by_category() -> Template<Rows<FilmListing<mode::Expr>>, CategoryFilter> {
     pg::query::<CategoryFilter, _>(|input| {
         pg::from(Film::table())
             .join(FilmCategory::table())
@@ -96,7 +99,7 @@ pub fn films_by_category() -> SelectTemplate<FilmListing<mode::Expr>, CategoryFi
     .compile()
 }
 
-pub fn cast_for_film() -> SelectTemplate<ActorListing<mode::Expr>, FilmFilter> {
+pub fn cast_for_film() -> Template<Rows<ActorListing<mode::Expr>>, FilmFilter> {
     pg::query::<FilmFilter, _>(|input| {
         pg::from(FilmActor::table())
             .join(Actor::table())
@@ -114,7 +117,7 @@ pub fn cast_for_film() -> SelectTemplate<ActorListing<mode::Expr>, FilmFilter> {
     .compile()
 }
 
-pub fn film_catalog() -> SelectTemplate<CatalogEntry<mode::Expr>> {
+pub fn film_catalog() -> Template<Rows<CatalogEntry<mode::Expr>>> {
     pg::from(Film::table())
         .join(Language::table())
         .on(|film, language| film.language_id().eq(language.language_id()))
@@ -143,7 +146,7 @@ pub struct FilmSearch {
     pub title_pattern: String,
 }
 
-pub fn search_films() -> SelectTemplate<FilmListing<mode::Expr>, FilmSearch> {
+pub fn search_films() -> Template<Rows<FilmListing<mode::Expr>>, FilmSearch> {
     pg::query::<FilmSearch, _>(|input| {
         pg::from(Film::table())
             .filter(|film| film.title().like(input.title_pattern))
@@ -163,7 +166,7 @@ pub struct FilmIds {
     pub film_ids: Vec<i32>,
 }
 
-pub fn films_by_ids() -> SelectTemplate<FilmListing<mode::Expr>, FilmIds> {
+pub fn films_by_ids() -> Template<Rows<FilmListing<mode::Expr>>, FilmIds> {
     pg::query::<FilmIds, _>(|input| {
         pg::from(Film::table())
             .filter(|film| film.film_id().eq(any(input.film_ids)))
@@ -185,7 +188,7 @@ pub struct FilmFilters {
     pub alternative_title_pattern: String,
 }
 
-pub fn filter_films() -> SelectTemplate<FilmListing<mode::Expr>, FilmFilters> {
+pub fn filter_films() -> Template<Rows<FilmListing<mode::Expr>>, FilmFilters> {
     pg::query::<FilmFilters, _>(|input| {
         pg::from(Film::table())
             .filter(|film| {
@@ -216,7 +219,7 @@ pub struct FilmCursor {
     pub film_id: i32,
 }
 
-pub fn films_after() -> SelectTemplate<FilmListing<mode::Expr>, FilmCursor> {
+pub fn films_after() -> Template<Rows<FilmListing<mode::Expr>>, FilmCursor> {
     pg::query::<FilmCursor, _>(|input| {
         pg::from(Film::table())
             .filter(|film| {
@@ -237,7 +240,7 @@ pub fn films_after() -> SelectTemplate<FilmListing<mode::Expr>, FilmCursor> {
 }
 
 pub fn films_with_store_inventory()
--> SelectTemplate<(FilmListing<mode::Expr>, OptionalRow<Expr<i32>>), StoreFilter> {
+-> Template<Rows<(FilmListing<mode::Expr>, OptionalRow<Expr<i32>>)>, StoreFilter> {
     pg::query::<StoreFilter, _>(|input| {
         let mut inventory_id = None;
 

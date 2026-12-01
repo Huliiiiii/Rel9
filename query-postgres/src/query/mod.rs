@@ -13,12 +13,29 @@ pub mod relation;
 pub mod select;
 pub mod source;
 pub mod table;
+pub mod template;
 
 pub use expr::Expr;
 pub use order::OrderExpr;
 pub use projection::{MappedProjection, OptionalRow, Projection, ProjectionExt};
 pub use rel9_core::types::Ident;
 pub use select::from;
+
+use params::{InputScope, QueryInput};
+
+#[doc(hidden)]
+pub trait Parameterize {
+    type Parameterized<I: ?Sized>;
+
+    fn parameterized<I: ?Sized>(self, input_scope: InputScope) -> Self::Parameterized<I>;
+}
+
+pub fn query<I: QueryInput + ?Sized, Q: Parameterize>(
+    build: impl FnOnce(I::Params) -> Q,
+) -> Q::Parameterized<I> {
+    let input_scope = InputScope::new();
+    build(I::params(input_scope)).parameterized(input_scope)
+}
 
 #[doc(hidden)]
 pub enum Erased {}

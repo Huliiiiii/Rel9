@@ -1,6 +1,9 @@
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, Utc};
-use rel9::query::{mode, select as pg, select::template::SelectTemplate};
+use rel9::query::{
+    mode, select as pg,
+    template::{Rows, Template},
+};
 use rel9_macro::row;
 
 use super::CustomerFilter;
@@ -19,7 +22,7 @@ pub struct PaymentReceipt {
     pub staff_last_name: String,
 }
 
-pub fn customer_payments() -> SelectTemplate<Payment<mode::Expr>, CustomerFilter> {
+pub fn customer_payments() -> Template<Rows<Payment<mode::Expr>>, CustomerFilter> {
     pg::query::<CustomerFilter, _>(|input| {
         pg::from(Payment::table())
             .filter(|payment| payment.customer_id().eq(input.customer_id))
@@ -30,7 +33,7 @@ pub fn customer_payments() -> SelectTemplate<Payment<mode::Expr>, CustomerFilter
     .compile()
 }
 
-pub fn rental_receipts() -> SelectTemplate<PaymentReceipt<mode::Expr>, CustomerFilter> {
+pub fn rental_receipts() -> Template<Rows<PaymentReceipt<mode::Expr>>, CustomerFilter> {
     pg::query::<CustomerFilter, _>(|input| {
         pg::from(Payment::table())
             .join(Rental::table())

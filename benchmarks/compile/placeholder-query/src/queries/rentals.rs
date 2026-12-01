@@ -1,5 +1,8 @@
 use chrono::{DateTime, Utc};
-use rel9::query::{Expr, OptionalRow, mode, select as pg, select::template::SelectTemplate};
+use rel9::query::{
+    Expr, OptionalRow, mode, select as pg,
+    template::{Rows, Template},
+};
 use rel9_macro::row;
 
 use super::{CustomerFilter, StoreFilter};
@@ -22,7 +25,7 @@ pub struct RentalHistory {
     pub return_date: Option<DateTime<Utc>>,
 }
 
-pub fn inventory_for_store() -> SelectTemplate<StockItem<mode::Expr>, StoreFilter> {
+pub fn inventory_for_store() -> Template<Rows<StockItem<mode::Expr>>, StoreFilter> {
     pg::query::<StoreFilter, _>(|input| {
         pg::from(Inventory::table())
             .join(Film::table())
@@ -41,7 +44,7 @@ pub fn inventory_for_store() -> SelectTemplate<StockItem<mode::Expr>, StoreFilte
     .compile()
 }
 
-pub fn customer_rental_history() -> SelectTemplate<RentalHistory<mode::Expr>, CustomerFilter> {
+pub fn customer_rental_history() -> Template<Rows<RentalHistory<mode::Expr>>, CustomerFilter> {
     pg::query::<CustomerFilter, _>(|input| {
         pg::from(Rental::table())
             .join(Inventory::table())
@@ -72,7 +75,7 @@ pub struct RecentRentalCustomer {
     pub rental_date: DateTime<Utc>,
 }
 
-pub fn recent_rental_customers() -> SelectTemplate<RecentRentalCustomer<mode::Expr>> {
+pub fn recent_rental_customers() -> Template<Rows<RecentRentalCustomer<mode::Expr>>> {
     let recent = pg::from(Rental::table())
         .order_by(|rental| rental.rental_date().desc())
         .order_by(|rental| rental.rental_id().desc())
@@ -96,13 +99,13 @@ pub fn recent_rental_customers() -> SelectTemplate<RecentRentalCustomer<mode::Ex
         .compile()
 }
 
-pub fn customers_with_latest_rental() -> SelectTemplate<
-    (
+pub fn customers_with_latest_rental() -> Template<
+    Rows<(
         Expr<i32>,
         Expr<String>,
         Expr<String>,
         OptionalRow<Expr<i32>>,
-    ),
+    )>,
     StoreFilter,
 > {
     pg::query::<StoreFilter, _>(|input| {

@@ -1,4 +1,7 @@
-use rel9::query::{mode, select as pg, select::template::SelectTemplate};
+use rel9::query::{
+    mode, select as pg,
+    template::{Rows, Template},
+};
 use rel9_macro::row;
 
 use super::StoreFilter;
@@ -15,7 +18,7 @@ pub struct StoreContact {
     pub country: String,
 }
 
-pub fn staff_for_store() -> SelectTemplate<Staff<mode::Expr>, StoreFilter> {
+pub fn staff_for_store() -> Template<Rows<Staff<mode::Expr>>, StoreFilter> {
     pg::query::<StoreFilter, _>(|input| {
         pg::from(Staff::table())
             .filter(|staff| staff.store_id().eq(input.store_id))
@@ -25,7 +28,7 @@ pub fn staff_for_store() -> SelectTemplate<Staff<mode::Expr>, StoreFilter> {
     .compile()
 }
 
-pub fn store_contacts() -> SelectTemplate<StoreContact<mode::Expr>> {
+pub fn store_contacts() -> Template<Rows<StoreContact<mode::Expr>>> {
     pg::from(Store::table())
         .join(Staff::table())
         .on(|store, manager| store.manager_staff_id().eq(manager.staff_id()))
@@ -60,7 +63,7 @@ pub struct StaffWithManager {
     pub manager_last_name: String,
 }
 
-pub fn staff_with_managers() -> SelectTemplate<StaffWithManager<mode::Expr>, StoreFilter> {
+pub fn staff_with_managers() -> Template<Rows<StaffWithManager<mode::Expr>>, StoreFilter> {
     pg::query::<StoreFilter, _>(|input| {
         pg::from(Staff::table())
             .join(Store::table())

@@ -1,4 +1,7 @@
-use rel9::query::{mode, select as pg, select::template::SelectTemplate};
+use rel9::query::{
+    mode, select as pg,
+    template::{Rows, Template},
+};
 use rel9_macro::row;
 
 use super::{StoreCustomerFilter, StoreFilter};
@@ -19,7 +22,7 @@ pub struct CustomerContact {
     pub phone: String,
 }
 
-pub fn customers_by_store() -> SelectTemplate<Customer<mode::Expr>, StoreCustomerFilter> {
+pub fn customers_by_store() -> Template<Rows<Customer<mode::Expr>>, StoreCustomerFilter> {
     pg::query::<StoreCustomerFilter, _>(|input| {
         pg::from(Customer::table())
             .filter(|customer| {
@@ -36,7 +39,7 @@ pub fn customers_by_store() -> SelectTemplate<Customer<mode::Expr>, StoreCustome
     .compile()
 }
 
-pub fn customer_contacts() -> SelectTemplate<CustomerContact<mode::Expr>, StoreFilter> {
+pub fn customer_contacts() -> Template<Rows<CustomerContact<mode::Expr>>, StoreFilter> {
     pg::query::<StoreFilter, _>(|input| {
         pg::from(Customer::table())
             .join(Address::table())
