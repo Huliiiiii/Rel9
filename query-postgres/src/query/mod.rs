@@ -16,12 +16,14 @@ pub mod select;
 pub mod source;
 pub mod table;
 pub mod template;
+pub mod write;
 
 pub use expr::Expr;
 pub use order::OrderExpr;
 pub use projection::{MappedProjection, OptionalRow, Projection, ProjectionExt};
 pub use rel9_core::types::Ident;
 pub use select::from;
+pub use write::{Insert, Update, insert, update};
 
 use params::{InputScope, QueryInput};
 

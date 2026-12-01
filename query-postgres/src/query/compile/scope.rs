@@ -14,6 +14,7 @@ pub(super) struct BoundJoin<'a> {
     pub binding: Binding<'a>,
 }
 
+#[derive(Default)]
 pub(super) struct Scope<'a> {
     pub parent: Option<&'a Scope<'a>>,
     pub bindings: &'a [Binding<'a>],

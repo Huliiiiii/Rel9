@@ -19,6 +19,12 @@ impl Mode for Expr {
     type Field<T> = expr::Expr<T>;
 }
 
+pub struct Assignment;
+
+impl Mode for Assignment {
+    type Field<T> = Option<expr::Expr<T>>;
+}
+
 #[derive_where::derive_where(Clone)]
 pub struct Name<T = ()>(pub Ident, PhantomData<fn() -> T>);
 

@@ -32,6 +32,12 @@ impl<F: FnMut(Expr)> FieldVisitor<mode::Expr> for F {
     }
 }
 
+impl<F: FnMut(Option<Expr>)> FieldVisitor<mode::Assignment> for F {
+    fn visit<T>(&mut self, field: &Option<Expr<T>>) {
+        self(field.clone().map(Expr::erase));
+    }
+}
+
 pub trait FieldTransformer<M: Mode, N: Mode> {
     fn transform<T>(&mut self, field: &M::Field<T>) -> N::Field<T>;
 }
@@ -65,6 +71,23 @@ impl<T> Columns<mode::Expr> for Expr<T> {
     fn map_fields<N: Mode>(
         &self,
         transformer: &mut impl FieldTransformer<mode::Expr, N>,
+    ) -> N::Field<T> {
+        transformer.transform::<T>(self)
+    }
+}
+
+impl<T> Rebind for Option<Expr<T>> {
+    type Rebound<M: Mode> = M::Field<T>;
+}
+
+impl<T> Columns<mode::Assignment> for Option<Expr<T>> {
+    fn visit_fields(&self, visitor: &mut impl FieldVisitor<mode::Assignment>) {
+        visitor.visit::<T>(self);
+    }
+
+    fn map_fields<N: Mode>(
+        &self,
+        transformer: &mut impl FieldTransformer<mode::Assignment, N>,
     ) -> N::Field<T> {
         transformer.transform::<T>(self)
     }

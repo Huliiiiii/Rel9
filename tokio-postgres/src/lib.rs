@@ -240,6 +240,34 @@ where
     }
 }
 
+impl<'input, Input: ?Sized> Executable for BoundTemplate<'input, (), Input>
+where
+    Input: QueryInput,
+    Input::Values<'input>: BindParams,
+{
+    type Output = u64;
+
+    fn run_on(self, executor: &Executor) -> impl Future<Output = Result<Self::Output, ExecError>> {
+        let BoundTemplate { template, params } = self;
+        async move {
+            let statement = template.statement();
+            let values = params.values();
+            let parameters = ordered_params(statement, &values);
+            let prepared = executor
+                .statement_cache
+                .prepare(&executor.client, statement)
+                .await
+                .map_err(Error::from)?;
+
+            Ok(executor
+                .client
+                .execute_raw(&prepared, parameters)
+                .await
+                .map_err(Error::from)?)
+        }
+    }
+}
+
 impl Env for Executor {
     type Error = Error;
 }

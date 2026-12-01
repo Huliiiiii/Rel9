@@ -11,6 +11,14 @@ pub(crate) struct Args {
 }
 
 impl Args {
+    pub(crate) fn derives_default(&self) -> bool {
+        self.derives.iter().any(|path| {
+            path.segments
+                .last()
+                .is_some_and(|part| part.ident == "Default")
+        })
+    }
+
     pub(crate) fn parse(&mut self, meta: ParseNestedMeta<'_>) -> syn::Result<()> {
         if !meta.path.is_ident("derive") {
             return Err(meta.error("expected `derive(...)`"));
@@ -22,6 +30,40 @@ impl Args {
             .extend(content.parse_terminated(Path::parse_mod_style, Token![,])?);
         Ok(())
     }
+}
+
+struct Field {
+    ident: Ident,
+    visibility: Visibility,
+    value: Type,
+}
+
+struct Input {
+    ident: Ident,
+    generics: Generics,
+    fields: Vec<Field>,
+}
+
+fn value_arguments(generics: &Generics) -> Vec<TokenStream> {
+    generics
+        .params
+        .iter()
+        .take(generics.params.len().saturating_sub(1))
+        .map(|param| match param {
+            GenericParam::Type(param) => {
+                let ident = &param.ident;
+                quote!(#ident)
+            }
+            GenericParam::Const(param) => {
+                let ident = &param.ident;
+                quote!(#ident)
+            }
+            GenericParam::Lifetime(param) => {
+                let lifetime = &param.lifetime;
+                quote!(#lifetime)
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn expand(args: Args, mut input: DeriveInput) -> syn::Result<TokenStream> {
@@ -102,40 +144,6 @@ pub(crate) fn expand(args: Args, mut input: DeriveInput) -> syn::Result<TokenStr
     let accessors = row.expand_accessors();
 
     Ok(quote! { #derives #input #columns #projection #accessors })
-}
-
-struct Field {
-    ident: Ident,
-    visibility: Visibility,
-    value: Type,
-}
-
-struct Input {
-    ident: Ident,
-    generics: Generics,
-    fields: Vec<Field>,
-}
-
-fn value_arguments(generics: &Generics) -> Vec<TokenStream> {
-    generics
-        .params
-        .iter()
-        .take(generics.params.len().saturating_sub(1))
-        .map(|param| match param {
-            GenericParam::Type(param) => {
-                let ident = &param.ident;
-                quote!(#ident)
-            }
-            GenericParam::Const(param) => {
-                let ident = &param.ident;
-                quote!(#ident)
-            }
-            GenericParam::Lifetime(param) => {
-                let lifetime = &param.lifetime;
-                quote!(#lifetime)
-            }
-        })
-        .collect()
 }
 
 impl Input {

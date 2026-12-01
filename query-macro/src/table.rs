@@ -38,13 +38,7 @@ pub(crate) fn expand(args: Args, input: DeriveInput) -> syn::Result<TokenStream>
             input.ident.span(),
         )
     });
-    let table = expand_table(&input, &table_name)?;
-    let record = row::expand(args.row, input)?;
 
-    Ok(quote! { #record #table })
-}
-
-fn expand_table(input: &DeriveInput, table_name: &LitStr) -> syn::Result<TokenStream> {
     let Data::Struct(data) = &input.data else {
         return Err(syn::Error::new_spanned(
             &input.ident,
@@ -84,6 +78,24 @@ fn expand_table(input: &DeriveInput, table_name: &LitStr) -> syn::Result<TokenSt
         })
         .collect::<Vec<_>>();
 
+    let assignment_default_impl = if args.row.derives_default() {
+        TokenStream::new()
+    } else {
+        let omitted = fields.named.iter().map(|field| {
+            let ident = field.ident.as_ref().expect("named field");
+            quote! { #ident: ::core::default::Default::default() }
+        });
+        quote_spanned! { Span::mixed_site() =>
+            impl #implementation ::core::default::Default
+                for #ident<#(#arguments,)* #crate_path::query::mode::Assignment> #clause
+            {
+                fn default() -> Self {
+                    Self { #(#omitted,)* }
+                }
+            }
+        }
+    };
+
     let defaults = fields.named.iter().map(|field| {
         let field = field.ident.as_ref().expect("named field");
         let name = field.to_string().trim_start_matches("r#").to_owned();
@@ -91,8 +103,7 @@ fn expand_table(input: &DeriveInput, table_name: &LitStr) -> syn::Result<TokenSt
             #field: #crate_path::query::mode::Name::new(#name)
         }
     });
-
-    Ok(quote_spanned! {Span::mixed_site()=>
+    let table = quote_spanned! { Span::mixed_site() =>
         impl #implementation #ident<#(#arguments,)* #crate_path::query::mode::Value> #clause {
             pub fn table() -> #crate_path::query::table::TableSchema<
                 #ident<#(#arguments,)* #crate_path::query::mode::Name>
@@ -105,5 +116,8 @@ fn expand_table(input: &DeriveInput, table_name: &LitStr) -> syn::Result<TokenSt
                 )
             }
         }
-    })
+    };
+    let record = row::expand(args.row, input)?;
+
+    Ok(quote! { #record #assignment_default_impl #table })
 }

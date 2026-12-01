@@ -4,13 +4,13 @@ use rel9_core::types::ParamId;
 
 use crate::{
     query::{
-        Expr, OrderExpr,
-        ast::{JoinKind, SelectAst},
+        Expr, Ident, OrderExpr,
+        ast::{InsertAst, InsertSource, JoinKind, SelectAst, UpdateAst, Values},
         expr::ExprNode,
         literal::Literal,
         operator::{BinaryOp, UnaryOp},
         params::{InputScope, SqlType},
-        relation::{Relation, RelationNode},
+        relation::{Relation, RelationNode, Table},
     },
     statement::{Param, Statement},
 };
@@ -43,10 +43,17 @@ impl Renderer {
         }
     }
 
-    fn bind_relation<'a>(&mut self, relation: &'a Relation) -> Binding<'a> {
+    fn allocate_alias(&mut self) -> usize {
         let alias = self.next_alias;
         self.next_alias += 1;
-        Binding { relation, alias }
+        alias
+    }
+
+    fn bind_relation<'a>(&mut self, relation: &'a Relation) -> Binding<'a> {
+        Binding {
+            relation,
+            alias: self.allocate_alias(),
+        }
     }
 
     #[inline(always)]
@@ -316,13 +323,15 @@ impl Renderer {
         }
     }
 
+    fn render_table(&mut self, table: &Table, alias: usize) {
+        self.render_ident(&table.name);
+        write!(self.sql, " AS t{alias}").unwrap();
+    }
+
     fn render_source(&mut self, binding: Binding<'_>, parent: Option<&Scope<'_>>) {
         let alias = binding.alias;
         match &binding.relation.node {
-            RelationNode::Table(table) => {
-                self.render_ident(&table.name);
-                write!(self.sql, " AS t{alias}").unwrap();
-            }
+            RelationNode::Table(table) => self.render_table(table, alias),
             RelationNode::Unnest(columns) => {
                 self.sql.push_str("unnest(");
                 self.render_list(columns.iter(), "", ", ", "", |renderer, column| {
@@ -349,9 +358,7 @@ impl Renderer {
                     },
                 );
             }
-            RelationNode::Projection { .. } => {
-                unreachable!("projection should be lowered")
-            }
+            RelationNode::Projection { .. } => unreachable!("projection should be lowered"),
         }
     }
 
@@ -415,5 +422,113 @@ impl Renderer {
         self.render_filters(&body.filters, &scope);
         self.render_orders(&body.orders, &scope);
         self.render_limit(body.limit);
+    }
+
+    fn render_returning(&mut self, returning: Option<&[Expr]>, target: Binding<'_>) {
+        let Some(projection) = returning else {
+            return;
+        };
+        self.sql.push_str(" RETURNING");
+        if projection.is_empty() {
+            self.sql.push_str(" 1");
+            return;
+        }
+        let scope = Scope {
+            bindings: &[target],
+            ..Default::default()
+        };
+        self.render_projection(projection, &scope);
+    }
+
+    fn render_insert_columns(&mut self, columns: &[Ident]) {
+        self.render_list(columns, "(", ", ", ") ", |renderer, column| {
+            renderer.render_ident(column);
+        });
+    }
+
+    fn render_values(&mut self, fields: &[Ident], values: Values) {
+        if values.rows.is_empty() || fields.is_empty() {
+            write!(
+                self.sql,
+                "SELECT FROM generate_series(1, {})",
+                values.rows.len()
+            )
+            .unwrap();
+            return;
+        }
+
+        self.render_insert_columns(fields);
+        let scope = Scope::default();
+        self.render_list(values.rows, "VALUES ", ", ", "", |renderer, row| {
+            renderer.render_list(row, "(", ", ", ")", |renderer, field| match field {
+                Some(expr) => renderer.render_expr(&expr, &scope),
+                None => renderer.sql.push_str("DEFAULT"),
+            });
+        });
+    }
+
+    pub(super) fn render_insert(
+        &mut self,
+        InsertAst { target, source }: InsertAst,
+        returning: Option<&[Expr]>,
+    ) {
+        let alias = self.allocate_alias();
+        self.sql.push_str("INSERT INTO ");
+        self.render_table(&target.table, alias);
+        self.sql.push(' ');
+
+        match source {
+            InsertSource::Select(source) => {
+                self.render_insert_columns(&source.columns);
+                self.render_select(&source.query, None);
+            }
+            InsertSource::Values(values) => self.render_values(target.fields(), values),
+        }
+
+        let relation = target.into();
+        self.render_returning(
+            returning,
+            Binding {
+                relation: &relation,
+                alias,
+            },
+        );
+    }
+
+    pub(super) fn render_update(
+        &mut self,
+        UpdateAst {
+            target,
+            assignments,
+            source,
+            filters,
+        }: UpdateAst,
+        returning: Option<&[Expr]>,
+    ) {
+        let relation = target.into();
+        let target = self.bind_relation(&relation);
+        let source = source.as_ref().map(|relation| self.bind_relation(relation));
+        let scope = Scope {
+            bindings: match source {
+                Some(source) => &[target, source],
+                None => &[target],
+            },
+            ..Default::default()
+        };
+
+        self.sql.push_str("UPDATE ");
+        self.render_source(target, None);
+        self.sql.push_str(" SET");
+        self.render_list(&assignments, " ", ", ", "", |renderer, (column, expr)| {
+            renderer.render_ident(column);
+            renderer.sql.push_str(" = ");
+            renderer.render_expr(expr, &scope);
+        });
+        if let Some(source) = source {
+            self.sql.push_str(" FROM ");
+            self.render_source(source, None);
+        }
+        self.render_filters(&filters, &scope);
+        self.render_returning(returning, target);
     }
 }

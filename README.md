@@ -10,7 +10,7 @@ The following examples will use the schema below:
 
 ```rust
 use rel9_macro::{QueryInput, row, table};
-use rel9::{ProjectionExt, query::select as pg};
+use rel9::{ProjectionExt, query as pg};
 
 #[table(derive(Clone))]
 pub struct User {
@@ -370,6 +370,72 @@ FROM "post" AS t0
 WHERE t0."author_id" = $1
 ```
 
+### Insert
+
+Use `.value()` or `.values()` to append rows from an iterator.
+
+```rust
+let insert_tags = pg::insert(Tag::table())
+    .value(Tag {
+        id: Some(7.into()),
+        name: Some("rust".into()),
+    })
+    .values([(8, "sql"), (9, "postgres")].map(|(id, name)| Tag {
+        id: Some(id.into()),
+        name: Some(name.into()),
+    }))
+    .compile();
+```
+
+```sql
+INSERT INTO "tag" AS t0 ("id", "name")
+VALUES ((7)::integer, E'rust'::text),
+       ((8)::integer, E'sql'::text),
+       ((9)::integer, E'postgres'::text)
+```
+
+Use `.from()` to insert the results of a query.
+
+```rust
+let tag_post = pg::insert(PostTag::table())
+    .from(
+        pg::from(Tag::table())
+            .filter(|tag| tag.name().eq("rust"))
+            .map(|tag| PostTag {
+                post_id: Some(42.into()),
+                tag_id: Some(tag.id),
+            }),
+    )
+    .compile();
+```
+
+```sql
+INSERT INTO "post_tag" AS t0 ("post_id", "tag_id")
+SELECT (42)::integer, t1."id"
+FROM "tag" AS t1
+WHERE t1."name" = E'rust'::text
+```
+
+### Update
+
+```rust
+let rename_post = pg::update(Post::table())
+    .filter(|post| post.id().eq(42))
+    .set(|_| Post {
+        title: Some("Getting started with Rust".into()),
+        ..Default::default()
+    })
+    .returning(|post| (post.id, post.title))
+    .compile();
+```
+
+```sql
+UPDATE "post" AS t0
+SET "title" = E'Getting started with Rust'::text
+WHERE t0."id" = (42)::integer
+RETURNING t0."id", t0."title"
+```
+
 ### Batch queries with UNNEST
 
 Use `pg::query::<[T], _>` to create array parameters, then use `unnest()` to convert them into rows:
@@ -402,6 +468,56 @@ FROM unnest($1::integer[]) AS t0("tag_id")
 INNER JOIN "post_tag" AS t1 ON t1."tag_id" = t0."tag_id"
 INNER JOIN "post" AS t2 ON t2."id" = t1."post_id"
 ORDER BY t2."id"
+```
+
+### Batch inserts and updates
+
+```rust
+#[derive(QueryInput)]
+struct TagInput {
+    id: i32,
+    name: String,
+}
+
+let rows = pg::query::<[TagInput], _>(|tags| {
+    pg::from(tags.unnest()).map(|tag| Tag {
+        id: Some(tag.id),
+        name: Some(tag.name),
+    })
+});
+
+let insert_tags = pg::insert(Tag::table()).from(rows).compile();
+let inserted: u64 = executor.run(insert_tags.bind(&new_tags)).await?;
+```
+
+```sql
+INSERT INTO "tag" AS t0 ("id", "name")
+SELECT t1."id", t1."name"
+FROM unnest($1::integer[], $2::text[]) AS t1("id", "name")
+```
+
+```rust
+let rename_tags = pg::query::<[TagInput], _>(|tags| {
+    pg::update(Tag::table())
+        .from(tags.unnest())
+        .filter(|(tag, input)| tag.id().eq(input.id()))
+        .set(|(_, input)| Tag {
+            name: Some(input.name()),
+            ..Default::default()
+        })
+        .returning(|tag| (tag.id, tag.name))
+})
+.compile();
+
+let renamed: Vec<(i32, String)> = executor.run(rename_tags.bind(&changes)).await?;
+```
+
+```sql
+UPDATE "tag" AS t0
+SET "name" = t1."name"
+FROM unnest($1::integer[], $2::text[]) AS t1("id", "name")
+WHERE t0."id" = t1."id"
+RETURNING t0."id", t0."name"
 ```
 
 ## Ruxl

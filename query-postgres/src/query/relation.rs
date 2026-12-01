@@ -96,12 +96,16 @@ impl RelationId {
 
 pub(crate) struct TableRelation {
     pub(crate) id: RelationId,
-    table: Table,
+    pub(super) table: Table,
 }
 
 impl TableRelation {
     pub(crate) fn bind<M: Mode, C: Columns<M>>(&self, columns: &C) -> C::Rebound<mode::Expr> {
         self.id.bind(columns)
+    }
+
+    pub(super) fn fields(&self) -> &[Ident] {
+        &self.table.fields
     }
 
     pub(crate) fn from_schema<C: Columns<mode::Name>>(
