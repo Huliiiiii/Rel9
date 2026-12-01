@@ -2,7 +2,7 @@ use crate::query::projection::Scalar;
 use crate::query::{Projection, ProjectionExt, mode, select as pg, table::TableSchema};
 use rel9_macro::{QueryInput, row};
 
-use super::{Foo, User};
+use super::{Foo, User, UserEmailFilter};
 
 #[test]
 fn derived_tables_keep_row_shape() {
@@ -22,12 +22,7 @@ fn derived_tables_keep_row_shape() {
     );
 }
 
-#[derive(QueryInput)]
-struct UserEmailFilter {
-    email: String,
-}
-
-#[row(derive(Clone, Debug, PartialEq, Eq))]
+#[row(derive(Clone))]
 struct Contact {
     name: String,
     email: String,
@@ -76,7 +71,7 @@ fn named_rows_keep_field_identity() {
         ),
     );
     let pairs = pg::from(table.clone())
-        .join(table.clone())
+        .join(table)
         .on(|(user_id, _), (manager_id, _)| manager_id.clone().gt(user_id.clone()))
         .order_by(|((user_id, _), _)| user_id.clone().asc())
         .order_by(|(_, (manager_id, _))| manager_id.clone().asc())

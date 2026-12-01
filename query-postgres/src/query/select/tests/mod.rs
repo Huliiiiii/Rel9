@@ -7,6 +7,11 @@ pub(super) struct Filters {
     pub(super) pattern: String,
 }
 
+#[derive(QueryInput)]
+pub(super) struct UserEmailFilter {
+    pub(super) email: String,
+}
+
 #[rel9_macro::table]
 pub(super) struct Foo {
     pub(super) id: i32,

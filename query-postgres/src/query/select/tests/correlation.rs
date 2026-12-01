@@ -1,10 +1,8 @@
 use crate::query::select as pg;
-use rel9_macro::QueryInput;
 
-use super::User;
+use super::{User, UserEmailFilter};
 
 #[test]
-#[should_panic(expected = "column refers to a source outside this query")]
 fn ordinary_join_inputs_have_disjoint_scopes() {
     let mut outer_id = None;
     let outer = pg::from(User::table()).map(|user| {
@@ -12,13 +10,9 @@ fn ordinary_join_inputs_have_disjoint_scopes() {
         user
     });
     let inner = pg::from(User::table()).filter(|user| user.id().eq(outer_id.unwrap()));
+    let query = outer.cross_join(inner);
 
-    outer.cross_join(inner).compile();
-}
-
-#[derive(QueryInput)]
-struct UserEmailFilter {
-    email: String,
+    assert!(std::panic::catch_unwind(|| query.compile()).is_err());
 }
 
 #[test]

@@ -5,16 +5,16 @@ use rel9_core::types::ParamId;
 use crate::{
     query::{
         Expr,
-        ast::{Join, JoinKind, Order, SelectAst},
+        ast::{JoinKind, Order, SelectAst},
         expr::ExprNode,
         operator::{BinaryOp, UnaryOp},
         params::{InputScope, SqlType},
-        relation::RelationNode,
+        relation::{Relation, RelationNode},
     },
     statement::{Param, Statement},
 };
 
-use super::scope::{Binding, Scope, bind_sources};
+use super::scope::{Binding, BoundJoin, Scope};
 
 pub(super) struct Renderer {
     sql: String,
@@ -42,130 +42,112 @@ impl Renderer {
         }
     }
 
-    pub(super) fn render_select(&mut self, select: &SelectAst, parent: Option<&Scope<'_>>) {
-        let body = &select.body;
-        let bindings = bind_sources(body, &mut self.next_alias);
-        let scope = Scope {
-            parent,
-            bindings: &bindings,
+    fn bind_relation<'a>(&mut self, relation: &'a Relation) -> Binding<'a> {
+        let alias = self.next_alias;
+        self.next_alias += 1;
+        Binding { relation, alias }
+    }
+
+    #[inline(always)]
+    fn render_list<T>(
+        &mut self,
+        items: impl IntoIterator<Item = T>,
+        prefix: &str,
+        separator: &str,
+        suffix: &str,
+        mut render: impl FnMut(&mut Self, T),
+    ) {
+        let mut items = items.into_iter();
+        let Some(first) = items.next() else {
+            return;
         };
 
-        self.sql.push_str("SELECT");
-        self.render_projection(&select.projection, &scope);
-        self.sql.push_str(" FROM ");
-        self.render_source(bindings[0], parent);
-
-        self.render_joins(&body.from.joins, &bindings, &scope);
-
-        self.render_filters(&body.filters, &scope);
-        self.render_orders(&body.orders, &scope);
-        self.render_limit(body.limit);
-    }
-
-    fn render_projection(&mut self, projection: &[Expr], scope: &Scope<'_>) {
-        for (index, expr) in projection.iter().enumerate() {
-            self.sql.push_str(if index == 0 { " " } else { ", " });
-            self.render_expr(expr, scope);
+        self.sql.push_str(prefix);
+        render(self, first);
+        for item in items {
+            self.sql.push_str(separator);
+            render(self, item);
         }
+        self.sql.push_str(suffix);
     }
 
-    fn render_joins(&mut self, joins: &[Join], bindings: &[Binding<'_>], scope: &Scope<'_>) {
-        for (index, join) in joins.iter().enumerate() {
-            let right = bindings[index + 1];
-            let keyword = match join.kind {
-                JoinKind::Cross => " CROSS JOIN ",
-                JoinKind::Inner => " INNER JOIN ",
-                JoinKind::Left => " LEFT JOIN ",
-                JoinKind::Right => " RIGHT JOIN ",
-                JoinKind::Full => " FULL JOIN ",
-            };
-            self.sql.push_str(keyword);
-            if join.lateral {
-                self.sql.push_str("LATERAL ");
+    #[inline(always)]
+    fn render_ident(&mut self, ident: &str) {
+        self.sql.push('"');
+        for character in ident.chars() {
+            if character == '"' {
+                self.sql.push('"');
             }
-            let left_scope = scope.prefix(index + 1);
-            let parent = if join.lateral {
-                Some(&left_scope)
-            } else {
-                scope.parent
-            };
-            self.render_source(right, parent);
-            if let Some(on) = &join.on {
-                self.sql.push_str(" ON ");
-                self.render_expr(on, &scope.prefix(index + 2));
-            }
+            self.sql.push(character);
         }
+        self.sql.push('"');
     }
 
-    fn render_filters(&mut self, filters: &[Expr], scope: &Scope<'_>) {
-        for (index, predicate) in filters.iter().enumerate() {
-            self.sql
-                .push_str(if index == 0 { " WHERE " } else { " AND " });
-            self.render_expr(predicate, scope);
+    fn render_param(&mut self, param_id: ParamId, sql_type: &SqlType) {
+        assert!(
+            self.input_scope
+                .is_some_and(|scope| scope == param_id.scope),
+            "parameter refers to a different query input scope",
+        );
+
+        let input_index = usize::from(param_id.index);
+        if self.placeholder_indices.len() <= input_index {
+            self.placeholder_indices.resize(input_index + 1, None);
         }
+
+        let placeholder_index = self.placeholder_indices[input_index].get_or_insert_with(|| {
+            self.params.push(Param {
+                index: input_index,
+                ty: sql_type.clone(),
+            });
+            NonZeroUsize::new(self.params.len())
+                .expect("inserting a parameter makes the list nonempty")
+        });
+        write!(self.sql, "${placeholder_index}").unwrap();
     }
 
-    fn render_orders(&mut self, orders: &[Order], scope: &Scope<'_>) {
-        for (index, order) in orders.iter().enumerate() {
-            self.sql
-                .push_str(if index == 0 { " ORDER BY " } else { ", " });
-            self.render_expr(&order.expr, scope);
-            if order.descending {
-                self.sql.push_str(" DESC");
-            }
-        }
-    }
-
-    fn render_limit(&mut self, limit: Option<u64>) {
-        if let Some(limit) = limit {
-            write!(self.sql, " LIMIT {limit}").unwrap();
-        }
-    }
-
-    fn render_source(&mut self, binding: Binding<'_>, parent: Option<&Scope<'_>>) {
-        let alias = binding.alias;
-        match &binding.relation.node {
-            RelationNode::Table { table, .. } => {
-                self.render_ident(table);
-                write!(self.sql, " AS t{alias}").unwrap();
-            }
-            RelationNode::Unnest(columns) => {
-                self.sql.push_str("unnest(");
-                for (index, column) in columns.iter().enumerate() {
-                    if index > 0 {
-                        self.sql.push_str(", ");
-                    }
-                    self.render_param(column.param_id, &column.sql_type);
-                    write!(self.sql, "::{}", column.sql_type).unwrap();
-                }
-                write!(self.sql, ") AS t{alias}(").unwrap();
-                for (index, column) in columns.iter().enumerate() {
-                    if index > 0 {
-                        self.sql.push_str(", ");
-                    }
-                    self.render_ident(column.name);
-                }
+    #[inline(always)]
+    fn render_operand(&mut self, expr: &Expr, scope: &Scope<'_>) {
+        match &*expr.0 {
+            ExprNode::Binary { .. } | ExprNode::Unary { .. } => {
+                self.sql.push('(');
+                self.render_expr(expr, scope);
                 self.sql.push(')');
             }
-            RelationNode::DerivedTable(query) => {
-                self.sql.push('(');
-                self.render_select(query, parent);
-                write!(self.sql, ") AS t{alias}").unwrap();
-                if !query.projection.is_empty() {
-                    self.sql.push('(');
-                    for index in 0..query.projection.len() {
-                        if index > 0 {
-                            self.sql.push_str(", ");
-                        }
-                        write!(self.sql, "c{index}").unwrap();
-                    }
-                    self.sql.push(')');
-                }
-            }
-            RelationNode::Projection { .. } => {
-                unreachable!("projection should be lowered")
-            }
+            _ => self.render_expr(expr, scope),
         }
+    }
+
+    #[inline(always)]
+    fn render_infix(&mut self, operator: &str, left: &Expr, right: &Expr, scope: &Scope<'_>) {
+        self.render_operand(left, scope);
+        self.sql.push_str(operator);
+        self.render_operand(right, scope);
+    }
+
+    #[inline(always)]
+    fn render_logical(&mut self, operator: &str, left: &Expr, right: &Expr, scope: &Scope<'_>) {
+        self.sql.push('(');
+        self.render_expr(left, scope);
+        self.sql.push_str(operator);
+        self.render_expr(right, scope);
+        self.sql.push(')');
+    }
+
+    #[inline(always)]
+    fn render_quantified_comparison(
+        &mut self,
+        operator: &str,
+        quantifier: &str,
+        left: &Expr,
+        right: &Expr,
+        scope: &Scope<'_>,
+    ) {
+        self.render_operand(left, scope);
+        self.sql.push_str(operator);
+        write!(self.sql, "{quantifier}(").unwrap();
+        self.render_operand(right, scope);
+        self.sql.push(')');
     }
 
     fn render_expr(&mut self, expr: &Expr, scope: &Scope<'_>) {
@@ -175,17 +157,25 @@ impl Renderer {
                 relation: relation_id,
                 field,
             } => {
-                let binding = scope.resolve(*relation_id);
+                let binding = scope
+                    .resolve(*relation_id)
+                    .expect("the column source should be visible in this scope");
                 write!(self.sql, "t{}.", binding.alias).unwrap();
                 match &binding.relation.node {
                     RelationNode::Table { fields, .. } => {
-                        self.render_ident(&fields[*field as usize]);
+                        let name = fields
+                            .get(usize::from(*field))
+                            .expect("the table should contain the referenced column");
+                        self.render_ident(name);
                     }
                     RelationNode::DerivedTable(_) | RelationNode::Projection { .. } => {
                         write!(self.sql, "c{field}").unwrap();
                     }
                     RelationNode::Unnest(fields) => {
-                        self.render_ident(fields[*field as usize].name);
+                        let column = fields
+                            .get(usize::from(*field))
+                            .expect("the UNNEST source should contain the referenced column");
+                        self.render_ident(column.name);
                     }
                 }
             }
@@ -240,77 +230,135 @@ impl Renderer {
         }
     }
 
-    fn render_infix(&mut self, operator: &str, left: &Expr, right: &Expr, scope: &Scope<'_>) {
-        self.render_operand(left, scope);
-        self.sql.push_str(operator);
-        self.render_operand(right, scope);
+    #[inline(always)]
+    fn render_projection(&mut self, projection: &[Expr], scope: &Scope<'_>) {
+        self.render_list(projection, " ", ", ", "", |renderer, expr| {
+            renderer.render_expr(expr, scope);
+        });
     }
 
-    fn render_logical(&mut self, operator: &str, left: &Expr, right: &Expr, scope: &Scope<'_>) {
-        self.sql.push('(');
-        self.render_expr(left, scope);
-        self.sql.push_str(operator);
-        self.render_expr(right, scope);
-        self.sql.push(')');
+    #[inline(always)]
+    fn render_filters(&mut self, filters: &[Expr], scope: &Scope<'_>) {
+        self.render_list(filters, " WHERE ", " AND ", "", |renderer, predicate| {
+            renderer.render_expr(predicate, scope);
+        });
     }
 
-    fn render_quantified_comparison(
-        &mut self,
-        operator: &str,
-        quantifier: &str,
-        left: &Expr,
-        right: &Expr,
-        scope: &Scope<'_>,
-    ) {
-        self.render_operand(left, scope);
-        self.sql.push_str(operator);
-        write!(self.sql, "{quantifier}(").unwrap();
-        self.render_operand(right, scope);
-        self.sql.push(')');
+    #[inline(always)]
+    fn render_orders(&mut self, orders: &[Order], scope: &Scope<'_>) {
+        self.render_list(orders, " ORDER BY ", ", ", "", |renderer, order| {
+            renderer.render_expr(&order.expr, scope);
+            if order.descending {
+                renderer.sql.push_str(" DESC");
+            }
+        });
     }
 
-    fn render_operand(&mut self, expr: &Expr, scope: &Scope<'_>) {
-        match &*expr.0 {
-            ExprNode::Binary { .. } | ExprNode::Unary { .. } => {
-                self.sql.push('(');
-                self.render_expr(expr, scope);
+    #[inline(always)]
+    fn render_limit(&mut self, limit: Option<u64>) {
+        if let Some(limit) = limit {
+            write!(self.sql, " LIMIT {limit}").unwrap();
+        }
+    }
+
+    fn render_source(&mut self, binding: Binding<'_>, parent: Option<&Scope<'_>>) {
+        let alias = binding.alias;
+        match &binding.relation.node {
+            RelationNode::Table { table, .. } => {
+                self.render_ident(table);
+                write!(self.sql, " AS t{alias}").unwrap();
+            }
+            RelationNode::Unnest(columns) => {
+                self.sql.push_str("unnest(");
+                self.render_list(columns.iter(), "", ", ", "", |renderer, column| {
+                    renderer.render_param(column.param_id, &column.sql_type);
+                    write!(renderer.sql, "::{}", column.sql_type).unwrap();
+                });
+                write!(self.sql, ") AS t{alias}(").unwrap();
+                self.render_list(columns.iter(), "", ", ", "", |renderer, column| {
+                    renderer.render_ident(column.name);
+                });
                 self.sql.push(')');
             }
-            _ => self.render_expr(expr, scope),
-        }
-    }
-
-    fn render_ident(&mut self, ident: &str) {
-        self.sql.push('"');
-        for character in ident.chars() {
-            if character == '"' {
-                self.sql.push('"');
+            RelationNode::DerivedTable(query) => {
+                self.sql.push('(');
+                self.render_select(query, parent);
+                write!(self.sql, ") AS t{alias}").unwrap();
+                self.render_list(
+                    0..query.projection.len(),
+                    "(",
+                    ", ",
+                    ")",
+                    |renderer, index| {
+                        write!(renderer.sql, "c{index}").unwrap();
+                    },
+                );
             }
-            self.sql.push(character);
+            RelationNode::Projection { .. } => {
+                unreachable!("projection should be lowered")
+            }
         }
-        self.sql.push('"');
     }
 
-    fn render_param(&mut self, param_id: ParamId, sql_type: &SqlType) {
-        assert!(
-            self.input_scope
-                .is_some_and(|scope| scope == param_id.scope),
-            "parameter refers to a different query input scope"
-        );
+    fn render_joins(&mut self, scope: &Scope<'_>) {
+        let mut visible = Scope {
+            joins: &[],
+            ..*scope
+        };
+        for (index, BoundJoin { join, binding }) in scope.joins.iter().enumerate() {
+            let keyword = match join.kind {
+                JoinKind::Cross => " CROSS JOIN ",
+                JoinKind::Inner => " INNER JOIN ",
+                JoinKind::Left => " LEFT JOIN ",
+                JoinKind::Right => " RIGHT JOIN ",
+                JoinKind::Full => " FULL JOIN ",
+            };
+            self.sql.push_str(keyword);
+            if join.lateral {
+                self.sql.push_str("LATERAL ");
+            }
+            let parent = if join.lateral {
+                Some(&visible)
+            } else {
+                scope.parent
+            };
+            self.render_source(*binding, parent);
 
-        let input_index = usize::from(param_id.index);
-        if self.placeholder_indices.len() <= input_index {
-            self.placeholder_indices.resize(input_index + 1, None);
+            visible.joins = &scope.joins[..=index];
+            if let Some(on) = &join.on {
+                self.sql.push_str(" ON ");
+                self.render_expr(on, &visible);
+            }
         }
+    }
 
-        let placeholder_index = self.placeholder_indices[input_index].get_or_insert_with(|| {
-            self.params.push(Param {
-                index: input_index,
-                ty: sql_type.clone(),
-            });
-            NonZeroUsize::new(self.params.len())
-                .expect("inserting a parameter makes the list nonempty")
-        });
-        write!(self.sql, "${placeholder_index}").unwrap();
+    pub(super) fn render_select(&mut self, select: &SelectAst, parent: Option<&Scope<'_>>) {
+        let body = &select.body;
+        let source = self.bind_relation(&body.from.source);
+        let joins: Vec<_> = body
+            .from
+            .joins
+            .iter()
+            .map(|join| BoundJoin {
+                join,
+                binding: self.bind_relation(&join.relation),
+            })
+            .collect();
+        let scope = Scope {
+            parent,
+            bindings: &[source],
+            joins: &joins,
+        };
+
+        self.sql.push_str("SELECT");
+        self.render_projection(&select.projection, &scope);
+        self.sql.push_str(" FROM ");
+        self.render_source(source, parent);
+
+        self.render_joins(&scope);
+
+        self.render_filters(&body.filters, &scope);
+        self.render_orders(&body.orders, &scope);
+        self.render_limit(body.limit);
     }
 }

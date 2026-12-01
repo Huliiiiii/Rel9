@@ -1,5 +1,5 @@
 use crate::query::{
-    ast::SelectBody,
+    ast::Join,
     relation::{Relation, RelationId},
 };
 
@@ -9,40 +9,26 @@ pub(super) struct Binding<'a> {
     pub alias: usize,
 }
 
-pub(super) fn bind_sources<'a>(body: &'a SelectBody, next_alias: &mut usize) -> Vec<Binding<'a>> {
-    std::iter::once(&body.from.source)
-        .chain(body.from.joins.iter().map(|join| &join.relation))
-        .map(|relation| {
-            let alias = *next_alias;
-            *next_alias += 1;
-            Binding { relation, alias }
-        })
-        .collect()
+pub(super) struct BoundJoin<'a> {
+    pub join: &'a Join,
+    pub binding: Binding<'a>,
 }
 
 pub(super) struct Scope<'a> {
     pub parent: Option<&'a Scope<'a>>,
     pub bindings: &'a [Binding<'a>],
+    pub joins: &'a [BoundJoin<'a>],
 }
 
 impl Scope<'_> {
-    pub fn prefix(&self, count: usize) -> Self {
-        Self {
-            parent: self.parent,
-            bindings: &self.bindings[..count],
-        }
-    }
-
-    pub fn resolve(&self, relation_id: RelationId) -> Binding<'_> {
-        self.bindings
+    pub fn resolve(&self, relation_id: RelationId) -> Option<Binding<'_>> {
+        self.joins
             .iter()
             .rev()
+            .map(|join| &join.binding)
+            .chain(self.bindings.iter().rev())
             .find(|binding| binding.relation.id == relation_id)
             .copied()
-            .unwrap_or_else(|| {
-                self.parent
-                    .expect("column refers to a source outside this query")
-                    .resolve(relation_id)
-            })
+            .or_else(|| self.parent.and_then(|parent| parent.resolve(relation_id)))
     }
 }
