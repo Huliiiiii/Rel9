@@ -1,6 +1,7 @@
-use crate::query::relation::{Relation, RelationId};
-
-use super::ast::SelectBody;
+use crate::query::{
+    ast::SelectBody,
+    relation::{Relation, RelationId},
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Binding<'a> {

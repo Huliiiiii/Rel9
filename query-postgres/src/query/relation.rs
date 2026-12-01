@@ -7,11 +7,11 @@ use rel9_core::types::{Ident, ParamId};
 
 use super::{
     Expr,
+    ast::{FromClause, SelectAst, rebind},
     columns::{Columns, FieldTransformer, Rebind},
     expr::ExprNode,
     mode::{self, Mode},
     params::{ArrayElement, Param, SqlType},
-    select::ast::{FromClause, SelectAst, rebind},
 };
 
 #[doc(hidden)]

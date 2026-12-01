@@ -1,28 +1,23 @@
-pub(crate) mod ast;
 mod dsl;
 mod join;
-mod lower;
-pub mod predicate;
-mod render;
-mod scope;
-pub mod source;
 pub mod template;
 #[cfg(test)]
 mod tests;
 
+pub use super::{predicate, source};
 pub use join::{FullJoin, Join, LeftJoin, RightJoin};
 
 use std::{marker::PhantomData, sync::Arc};
 
-use crate::query::{
-    Projection,
+use super::{
+    Expr, Projection,
+    ast::{SelectAst, SelectBody},
+    compile,
     params::{InputScope, QueryInput},
-    select::{
-        ast::{SelectAst, SelectBody},
-        source::Source,
-        template::SelectTemplate,
-    },
+    relation::Relation,
+    source::Source,
 };
+use template::SelectTemplate;
 
 pub fn query<I: QueryInput + ?Sized, P>(
     build: impl FnOnce(I::Params) -> Select<P>,
@@ -74,17 +69,15 @@ impl<P: Projection, Input: ?Sized> Select<P, Input> {
             _input: _,
         } = self;
 
+        let statement = compile::select(
+            SelectAst {
+                body,
+                projection: projection.to_exprs(),
+            },
+            input_scope,
+        );
         SelectTemplate {
-            statement: Arc::new(render::render(
-                &lower::lower_select(
-                    SelectAst {
-                        body,
-                        projection: projection.to_exprs(),
-                    },
-                    Vec::new(),
-                ),
-                input_scope,
-            )),
+            statement: Arc::new(statement),
             projection: Arc::new(projection),
             _input: PhantomData,
         }
@@ -94,4 +87,27 @@ impl<P: Projection, Input: ?Sized> Select<P, Input> {
 pub struct BoundSelect<'a, Projection, Input: ?Sized> {
     pub select: SelectTemplate<Projection, Input>,
     pub params: &'a Input,
+}
+
+impl<P: Projection> From<Select<P, ()>> for Source<P> {
+    fn from(query: Select<P, ()>) -> Self {
+        let Select {
+            body, projection, ..
+        } = query;
+        let mut exprs = Vec::new();
+        projection.visit_fields(&mut |expr: Expr| exprs.push(expr));
+
+        let ast = SelectAst {
+            body,
+            projection: exprs,
+        };
+
+        let relation = Relation::derived_table(Box::new(ast));
+        let projection = relation.bind_at(&projection, 0);
+
+        Self {
+            relation,
+            projection,
+        }
+    }
 }

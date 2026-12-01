@@ -1,12 +1,13 @@
 use std::marker::PhantomData;
 
-use crate::query::{Expr, Projection, projection::OptionalRow};
-
-use super::{
-    Select,
+use crate::query::{
+    Expr, Projection,
     ast::{self, FromClause, JoinKind, SelectBody},
+    projection::OptionalRow,
     source::Source,
 };
+
+use super::Select;
 
 pub struct Join<L, R, I: ?Sized = ()> {
     inputs: JoinInputs<L, R, I>,

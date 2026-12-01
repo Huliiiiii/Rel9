@@ -1,14 +1,13 @@
 use crate::query::{
     Expr, Ident, Projection,
+    ast::FromClause,
     columns::{Columns, Rebind},
     mode,
     relation::{Relation, UnnestColumn},
     table::TableSchema,
 };
 
-use super::{Select, ast::FromClause};
-
-/// A typed relation occurrence used by `FROM` or `JOIN`.
+/// A typed source for a query's `FROM` or `JOIN` clause.
 pub struct Source<P> {
     pub(crate) relation: Relation,
     pub(crate) projection: P,
@@ -67,29 +66,6 @@ impl<C: Columns<mode::Name>> From<TableSchema<C>> for Source<<C as Rebind>::Rebo
 
         let relation = Relation::table(table.name, fields);
         let projection = relation.bind_at(&table.columns, 0);
-
-        Self {
-            relation,
-            projection,
-        }
-    }
-}
-
-impl<P: Projection> From<Select<P, ()>> for Source<P> {
-    fn from(query: Select<P, ()>) -> Self {
-        let Select {
-            body, projection, ..
-        } = query;
-        let mut exprs = Vec::new();
-        projection.visit_fields(&mut |expr: Expr| exprs.push(expr));
-
-        let ast = super::ast::SelectAst {
-            body,
-            projection: exprs,
-        };
-
-        let relation = Relation::derived_table(Box::new(ast));
-        let projection = relation.bind_at(&projection, 0);
 
         Self {
             relation,

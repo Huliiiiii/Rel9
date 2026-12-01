@@ -4,7 +4,7 @@ use crate::query::{
     columns::{Columns, FieldTransformer, Rebind},
     mode::{self, Name},
     relation::UnnestColumn,
-    select::source::Source,
+    source::Source,
 };
 
 use super::{

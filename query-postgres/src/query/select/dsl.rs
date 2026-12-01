@@ -2,12 +2,14 @@ use std::marker::PhantomData;
 
 use crate::query::{
     Expr, OrderExpr,
+    ast::rebind,
     columns::{Columns, FieldTransformer},
     mode,
+    predicate::IntoPredicates,
     relation::RelationId,
 };
 
-use super::{Select, ast::rebind, predicate::IntoPredicates};
+use super::Select;
 
 impl<Columns, Input: ?Sized> Select<Columns, Input> {
     pub fn filter<P: IntoPredicates>(mut self, filter: impl FnOnce(&Columns) -> P) -> Self {

@@ -1,9 +1,8 @@
 use crate::query::{
     Expr,
+    ast::{FromClause, Join, Order, SelectAst, SelectBody},
     relation::{Relation, RelationId, RelationNode},
 };
-
-use super::ast::{FromClause, Join, Order, SelectAst, SelectBody};
 
 type Column = (RelationId, u16);
 type Bindings = Vec<(Column, Column)>;

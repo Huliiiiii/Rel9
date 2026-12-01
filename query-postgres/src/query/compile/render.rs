@@ -5,6 +5,7 @@ use rel9_core::types::ParamId;
 use crate::{
     query::{
         Expr,
+        ast::{Join, JoinKind, Order, SelectAst},
         expr::ExprNode,
         operator::{BinaryOp, UnaryOp},
         params::{InputScope, SqlType},
@@ -13,21 +14,9 @@ use crate::{
     statement::{Param, Statement},
 };
 
-use super::{
-    ast::{Join, JoinKind, Order, SelectAst},
-    scope::{Binding, Scope, bind_sources},
-};
+use super::scope::{Binding, Scope, bind_sources};
 
-pub(super) fn render(ast: &SelectAst, input_scope: Option<InputScope>) -> Statement {
-    let mut renderer = Renderer::new(input_scope);
-    renderer.render_select(ast, None);
-    Statement {
-        sql: renderer.sql,
-        params: renderer.params,
-    }
-}
-
-struct Renderer {
+pub(super) struct Renderer {
     sql: String,
     params: Vec<Param>,
     placeholder_indices: Vec<Option<NonZeroUsize>>,
@@ -36,7 +25,7 @@ struct Renderer {
 }
 
 impl Renderer {
-    fn new(input_scope: Option<InputScope>) -> Self {
+    pub(super) fn new(input_scope: Option<InputScope>) -> Self {
         Self {
             sql: String::new(),
             params: Vec::new(),
@@ -46,7 +35,14 @@ impl Renderer {
         }
     }
 
-    fn render_select(&mut self, select: &SelectAst, parent: Option<&Scope<'_>>) {
+    pub(super) fn finish(self) -> Statement {
+        Statement {
+            sql: self.sql,
+            params: self.params,
+        }
+    }
+
+    pub(super) fn render_select(&mut self, select: &SelectAst, parent: Option<&Scope<'_>>) {
         let body = &select.body;
         let bindings = bind_sources(body, &mut self.next_alias);
         let scope = Scope {
