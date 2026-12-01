@@ -162,8 +162,9 @@ impl Renderer {
                     .expect("the column source should be visible in this scope");
                 write!(self.sql, "t{}.", binding.alias).unwrap();
                 match &binding.relation.node {
-                    RelationNode::Table { fields, .. } => {
-                        let name = fields
+                    RelationNode::Table(table) => {
+                        let name = table
+                            .fields
                             .get(usize::from(*field))
                             .expect("the table should contain the referenced column");
                         self.render_ident(name);
@@ -264,8 +265,8 @@ impl Renderer {
     fn render_source(&mut self, binding: Binding<'_>, parent: Option<&Scope<'_>>) {
         let alias = binding.alias;
         match &binding.relation.node {
-            RelationNode::Table { table, .. } => {
-                self.render_ident(table);
+            RelationNode::Table(table) => {
+                self.render_ident(&table.name);
                 write!(self.sql, " AS t{alias}").unwrap();
             }
             RelationNode::Unnest(columns) => {

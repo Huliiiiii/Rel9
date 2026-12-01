@@ -1,9 +1,9 @@
 use crate::query::{
-    Expr, Ident, Projection,
+    Expr, Projection,
     ast::FromClause,
     columns::{Columns, Rebind},
     mode,
-    relation::{Relation, UnnestColumn},
+    relation::{Relation, TableRelation, UnnestColumn},
     table::TableSchema,
 };
 
@@ -59,16 +59,10 @@ impl<P: Projection> Source<P> {
 
 impl<C: Columns<mode::Name>> From<TableSchema<C>> for Source<<C as Rebind>::Rebound<mode::Expr>> {
     fn from(table: TableSchema<C>) -> Self {
-        let mut fields = Vec::new();
-        table
-            .columns
-            .visit_fields(&mut |name: &Ident| fields.push(name.clone()));
-
-        let relation = Relation::table(table.name, fields);
-        let projection = relation.bind_at(&table.columns, 0);
+        let (relation, projection) = TableRelation::from_schema(table);
 
         Self {
-            relation,
+            relation: relation.into(),
             projection,
         }
     }

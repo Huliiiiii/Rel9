@@ -12,6 +12,7 @@ use super::{
     expr::ExprNode,
     mode::{self, Mode},
     params::{ArrayElement, Param, SqlType},
+    table::TableSchema,
 };
 
 #[doc(hidden)]
@@ -33,12 +34,15 @@ impl UnnestColumn {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct Table {
+    pub(super) name: Ident,
+    pub(super) fields: Arc<[Ident]>,
+}
+
 #[derive(Debug)]
 pub(crate) enum RelationNode {
-    Table {
-        table: Ident,
-        fields: Arc<[Ident]>,
-    },
+    Table(Table),
     Unnest(Arc<[UnnestColumn]>),
     DerivedTable(Box<SelectAst>),
     Projection {
@@ -56,6 +60,39 @@ impl RelationId {
 
         Self(NEXT_ID.fetch_add(1, Ordering::Relaxed))
     }
+
+    fn column<T>(self, field: u16) -> Expr<T> {
+        Expr::from_node(ExprNode::Column {
+            relation: self,
+            field,
+        })
+    }
+}
+
+struct BindColumns {
+    relation: RelationId,
+    index: usize,
+}
+
+impl<M: Mode> FieldTransformer<M, mode::Expr> for BindColumns {
+    fn transform<T>(&mut self, _: &M::Field<T>) -> Expr<T> {
+        let column = self
+            .relation
+            .column(u16::try_from(self.index).expect("column index should fit in u16"));
+
+        self.index += 1;
+
+        column
+    }
+}
+
+impl RelationId {
+    fn bind_at<M: Mode, C: Columns<M>>(self, columns: &C, index: usize) -> C::Rebound<mode::Expr> {
+        columns.map_fields(&mut BindColumns {
+            relation: self,
+            index,
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -64,17 +101,16 @@ pub struct Relation {
     pub(crate) node: RelationNode,
 }
 
-impl Relation {
-    pub(crate) fn table(table: Ident, fields: Vec<Ident>) -> Self {
+impl From<TableRelation> for Relation {
+    fn from(TableRelation { id, table }: TableRelation) -> Self {
         Self {
-            id: RelationId::new(),
-            node: RelationNode::Table {
-                table,
-                fields: fields.into(),
-            },
+            id,
+            node: RelationNode::Table(table),
         }
     }
+}
 
+impl Relation {
     pub(crate) fn unnest(columns: Vec<UnnestColumn>) -> Self {
         Self {
             id: RelationId::new(),
@@ -102,10 +138,7 @@ impl Relation {
     /// References one of this relation's output columns by position.
     #[doc(hidden)]
     pub fn column<T>(&self, field: u16) -> Expr<T> {
-        Expr::from_node(ExprNode::Column {
-            relation: self.id,
-            field,
-        })
+        self.id.column(field)
     }
 
     pub(crate) fn bind_at<M: Mode, C: Columns<M>>(
@@ -113,10 +146,7 @@ impl Relation {
         columns: &C,
         index: usize,
     ) -> <C as Rebind>::Rebound<mode::Expr> {
-        columns.map_fields(&mut BindColumns {
-            relation: self,
-            index,
-        })
+        self.id.bind_at(columns, index)
     }
 
     pub(crate) fn freshen(&self, bindings: &mut Vec<(RelationId, RelationId)>) -> Self {
@@ -135,10 +165,7 @@ impl Relation {
                     exprs,
                 }
             }
-            RelationNode::Table { table, fields } => RelationNode::Table {
-                table: table.clone(),
-                fields: fields.clone(),
-            },
+            RelationNode::Table(table) => RelationNode::Table(table.clone()),
             RelationNode::Unnest(columns) => RelationNode::Unnest(columns.clone()),
         };
 
@@ -149,23 +176,6 @@ impl Relation {
     }
 }
 
-struct BindColumns<'a> {
-    relation: &'a Relation,
-    index: usize,
-}
-
-impl<M: Mode> FieldTransformer<M, mode::Expr> for BindColumns<'_> {
-    fn transform<T>(&mut self, _: &M::Field<T>) -> Expr<T> {
-        let column = self
-            .relation
-            .column(u16::try_from(self.index).expect("relation exceeds 65536 output columns"));
-
-        self.index += 1;
-
-        column
-    }
-}
-
 impl PartialEq for Relation {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
@@ -173,3 +183,33 @@ impl PartialEq for Relation {
 }
 
 impl Eq for Relation {}
+
+pub(crate) struct TableRelation {
+    pub(crate) id: RelationId,
+    table: Table,
+}
+
+impl TableRelation {
+    pub(crate) fn bind<M: Mode, C: Columns<M>>(&self, columns: &C) -> C::Rebound<mode::Expr> {
+        self.id.bind_at(columns, 0)
+    }
+
+    pub(crate) fn from_schema<C: Columns<mode::Name>>(
+        table: TableSchema<C>,
+    ) -> (Self, C::Rebound<mode::Expr>) {
+        let mut fields = Vec::new();
+        table
+            .columns
+            .visit_fields(&mut |name: &Ident| fields.push(name.clone()));
+
+        let relation = Self {
+            id: RelationId::new(),
+            table: Table {
+                name: table.name,
+                fields: fields.into(),
+            },
+        };
+        let projection = relation.bind(&table.columns);
+        (relation, projection)
+    }
+}

@@ -74,14 +74,13 @@ fn lower_relation(relation: Relation, bindings: &[(Column, Column)]) -> (Relatio
                 std::iter::once(&from.source).chain(from.joins.iter().map(|join| &join.relation));
             for rel in rels {
                 let columns = match &rel.node {
-                    RelationNode::Table { fields, .. } => fields.len(),
+                    RelationNode::Table(table) => table.fields.len(),
                     RelationNode::Unnest(columns) => columns.len(),
                     RelationNode::DerivedTable(query) => query.projection.len(),
                     RelationNode::Projection { .. } => unreachable!("projection should be lowered"),
                 };
                 for index in 0..columns {
-                    let field =
-                        u16::try_from(index).expect("relation exceeds 65536 output columns");
+                    let field = u16::try_from(index).expect("column index should fit in u16");
                     let column = rel.column(field);
                     let index = exprs
                         .iter()
@@ -91,8 +90,7 @@ fn lower_relation(relation: Relation, bindings: &[(Column, Column)]) -> (Relatio
                             exprs.push(column);
                             index
                         });
-                    let output =
-                        u16::try_from(index).expect("relation exceeds 65536 output columns");
+                    let output = u16::try_from(index).expect("column index should fit in u16");
                     exports.push(((rel.id, field), (relation.id, output)));
                 }
             }
