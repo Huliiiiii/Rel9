@@ -1,5 +1,6 @@
 use crate::query::params::{QueryInput, SqlType};
 use crate::query::{Expr, any, select as pg};
+use crate::statement::Param;
 
 use super::{Filters, Foo};
 
@@ -26,15 +27,18 @@ fn array_inputs_bind_as_one_parameter() {
     });
     let template = query.compile();
     let statement = template.statement();
-    let params = statement.params();
 
     assert_eq!(
         statement.sql(),
         r#"SELECT t0."id" FROM "foo" AS t0 WHERE t0."id" = ANY($1)"#
     );
-    assert_eq!(params.len(), 1);
-    assert_eq!(params[0].index, 1);
-    assert_eq!(params[0].ty, SqlType::Array(Box::new(SqlType::Int4)));
+    assert_eq!(
+        statement.params(),
+        [Param {
+            index: 1,
+            ty: SqlType::Array(Box::new(SqlType::Int4)),
+        }]
+    );
 }
 
 #[test]
@@ -70,12 +74,17 @@ fn placeholders_follow_render_order() {
         r#"SELECT t0.c0 LIKE $1 FROM (SELECT t1."name" FROM "foo" AS t1 WHERE t1."id" = $2) AS t0(c0)"#
     );
     assert_eq!(
-        statement
-            .params()
-            .iter()
-            .map(|param| (param.index, param.ty.clone()))
-            .collect::<Vec<_>>(),
-        [(2, SqlType::Text), (0, SqlType::Int4)]
+        statement.params(),
+        [
+            Param {
+                index: 2,
+                ty: SqlType::Text
+            },
+            Param {
+                index: 0,
+                ty: SqlType::Int4
+            },
+        ]
     );
 }
 

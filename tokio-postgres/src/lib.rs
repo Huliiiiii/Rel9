@@ -20,7 +20,7 @@ use ruxl_postgres::{CardinalityError, FromRows};
 use tokio_postgres::Client;
 
 use decode::{DecodeRow, RowDecoder};
-use params::BindParams;
+use params::{BindParams, ordered_params};
 use statement_cache::StatementCache;
 
 #[derive(Debug, Clone)]
@@ -160,14 +160,8 @@ impl Executor {
         let statement_cache = &self.statement_cache;
         async move {
             let statement = query.statement();
-            let input_values = bound_values.params().collect::<Vec<_>>();
-
+            let parameters = ordered_params(statement, bound_values);
             let prepared = statement_cache.prepare(client, statement).await?;
-
-            let parameters = statement
-                .params()
-                .iter()
-                .map(|param| input_values[param.index]);
 
             let rows = client
                 .query_raw(&prepared, parameters)
