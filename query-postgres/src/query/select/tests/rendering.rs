@@ -1,4 +1,4 @@
-use crate::query::{any, select as pg};
+use crate::query::{Expr, any, select as pg};
 
 use super::{Filters, Foo, User};
 
@@ -19,6 +19,26 @@ fn identifiers_are_escaped() {
 }
 
 #[test]
+fn text_literals_escape_nul_alongside_quotes_and_backslashes() {
+    let query = pg::from(Foo::table())
+        .map(|_| Expr::from("中'\\\0é"))
+        .compile();
+
+    assert_eq!(
+        query.statement().sql(),
+        r#"SELECT E'中''\\\000é'::text FROM "foo" AS t0"#
+    );
+}
+
+#[test]
+fn floating_point_expressions_compare_by_literal_spelling() {
+    assert_eq!(Expr::from(f32::NAN), Expr::from(-f32::NAN));
+    assert_eq!(Expr::from(f64::NAN), Expr::from(-f64::NAN));
+    assert_ne!(Expr::from(0.0f32), Expr::from(-0.0f32));
+    assert_ne!(Expr::from(0.0f64), Expr::from(-0.0f64));
+}
+
+#[test]
 fn boolean_connectives_are_grouped() {
     let query = pg::query::<Filters, _>(|params| {
         pg::from(Foo::table())
@@ -36,6 +56,18 @@ fn boolean_connectives_are_grouped() {
     assert_eq!(
         statement.sql(),
         r#"SELECT t0."id" FROM "foo" AS t0 WHERE ((t0."id" = $1 OR t0."id" = ANY($2)) AND t0."name" LIKE $3)"#
+    );
+}
+
+#[test]
+fn subtraction_preserves_a_nested_right_operand() {
+    let query = pg::from(Foo::table())
+        .map(|foo| foo.id() - (foo.id() - 1))
+        .compile();
+
+    assert_eq!(
+        query.statement().sql(),
+        r#"SELECT t0."id" - (t0."id" - (1)::integer) FROM "foo" AS t0"#
     );
 }
 

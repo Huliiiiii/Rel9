@@ -5,6 +5,7 @@ use rel9_core::types::ParamId;
 use super::{
     Erased,
     comparison::ComparisonArg,
+    literal::Literal,
     operator::{BinaryOp, UnaryOp},
     params::{Param, ParamType, SqlType},
     relation::RelationId,
@@ -13,6 +14,7 @@ use super::{
 #[derive(Debug, PartialEq)]
 pub(crate) enum ExprNode {
     Boolean(bool),
+    Literal(Literal),
     Column {
         relation: RelationId,
         field: u16,
@@ -54,7 +56,7 @@ impl<T> Expr<T> {
         Expr(self.0, PhantomData)
     }
 
-    fn binary(op: BinaryOp, left: Expr, right: Expr) -> Self {
+    pub(crate) fn binary(op: BinaryOp, left: Expr, right: Expr) -> Self {
         Self::from_node(ExprNode::Binary { op, left, right })
     }
 
@@ -63,7 +65,7 @@ impl<T> Expr<T> {
         map: &mut (impl FnMut(RelationId, u16) -> (RelationId, u16) + ?Sized),
     ) -> Self {
         let node = match &*self.0 {
-            ExprNode::Boolean(_) => return self,
+            ExprNode::Boolean(_) | ExprNode::Literal(_) => return self,
             ExprNode::Column {
                 relation: relation_id,
                 field,
@@ -83,6 +85,10 @@ impl<T> Expr<T> {
             },
         };
         Self::from_node(node)
+    }
+
+    pub fn nullable(self) -> Expr<Option<T>> {
+        self.cast()
     }
 
     fn compare(

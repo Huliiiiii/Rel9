@@ -3,6 +3,7 @@ pub mod columns;
 pub mod comparison;
 mod compile;
 mod expr;
+mod literal;
 pub mod mode;
 pub(crate) mod operator;
 mod order;

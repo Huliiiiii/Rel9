@@ -1,13 +1,10 @@
-use super::{
-    Expr,
-    params::{Param, ParamType},
-};
+use super::Expr;
 
 #[doc(hidden)]
-pub enum ComparisonArg<T> {
-    Scalar(Expr<T>),
-    Any(Expr<Vec<T>>),
-    All(Expr<Vec<T>>),
+pub enum ComparisonArg<R> {
+    Scalar(Expr<R>),
+    Any(Expr<Vec<R>>),
+    All(Expr<Vec<R>>),
 }
 
 pub struct Any<T>(Expr<Vec<T>>);
@@ -26,15 +23,9 @@ impl<T> All<T> {
     }
 }
 
-impl<T> From<Expr<T>> for ComparisonArg<T> {
-    fn from(expr: Expr<T>) -> Self {
-        Self::Scalar(expr)
-    }
-}
-
-impl<T: ParamType> From<Param<T>> for ComparisonArg<T> {
-    fn from(param: Param<T>) -> Self {
-        Self::from(Expr::from(param))
+impl<R, U: Into<Expr<R>>> From<U> for ComparisonArg<R> {
+    fn from(value: U) -> Self {
+        Self::Scalar(value.into())
     }
 }
 

@@ -7,6 +7,7 @@ use crate::{
         Expr,
         ast::{JoinKind, Order, SelectAst},
         expr::ExprNode,
+        literal::Literal,
         operator::{BinaryOp, UnaryOp},
         params::{InputScope, SqlType},
         relation::{Relation, RelationNode},
@@ -150,9 +151,51 @@ impl Renderer {
         self.sql.push(')');
     }
 
+    fn render_integer_literal(&mut self, value: i64, ty: SqlType) {
+        write!(self.sql, "({value})::{ty}").unwrap();
+    }
+
+    fn render_text_literal(&mut self, value: &str) {
+        self.sql.push_str("E'");
+        let mut start = 0;
+        for (index, character) in value.char_indices() {
+            let escaped = match character {
+                '\\' => "\\\\",
+                '\'' => "''",
+                '\0' => "\\000",
+                _ => continue,
+            };
+            self.sql.push_str(&value[start..index]);
+            self.sql.push_str(escaped);
+            start = index + character.len_utf8();
+        }
+        self.sql.push_str(&value[start..]);
+        self.sql.push_str("'::text");
+    }
+
+    fn render_literal(&mut self, literal: &Literal) {
+        match literal {
+            Literal::I16(value) => self.render_integer_literal(i64::from(*value), SqlType::Int2),
+            Literal::I32(value) => self.render_integer_literal(i64::from(*value), SqlType::Int4),
+            Literal::I64(value) => self.render_integer_literal(*value, SqlType::Int8),
+            Literal::F32(value) => write!(self.sql, "'{value}'::{}", SqlType::Float4).unwrap(),
+            Literal::F64(value) => write!(self.sql, "'{value}'::{}", SqlType::Float8).unwrap(),
+            Literal::Text(value) => self.render_text_literal(value),
+            Literal::Bytes(value) => {
+                self.sql.push_str("E'\\\\x");
+                for byte in value {
+                    write!(self.sql, "{byte:02x}").unwrap();
+                }
+                self.sql.push_str("'::bytea");
+            }
+            Literal::Null(ty) => write!(self.sql, "NULL::{ty}").unwrap(),
+        }
+    }
+
     fn render_expr(&mut self, expr: &Expr, scope: &Scope<'_>) {
         match &*expr.0 {
             ExprNode::Boolean(value) => self.sql.push_str(if *value { "TRUE" } else { "FALSE" }),
+            ExprNode::Literal(literal) => self.render_literal(literal),
             ExprNode::Column {
                 relation: relation_id,
                 field,

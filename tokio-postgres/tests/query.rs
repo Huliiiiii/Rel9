@@ -1,6 +1,6 @@
 mod support;
 
-use rel9::query::select as pg;
+use rel9::{Expr, query::select as pg};
 use rel9_macro::table;
 use rel9_tokio_postgres::ExecError;
 
@@ -10,6 +10,32 @@ use support::{schema::User, seeded_executor};
 struct UserLabel {
     user_id: i32,
     label: Option<String>,
+}
+
+#[tokio::test]
+async fn literal_projections_decode_to_their_original_values() -> Result<(), ExecError> {
+    let executor = seeded_executor().await?;
+    let text = "O'Brien\\東京".to_owned();
+    let bytes = vec![0x00, 0x1f, 0xff];
+    let query = pg::from(User::table()).limit(1).map(|_| {
+        (
+            Expr::from(i16::MIN),
+            Expr::from(7i64),
+            Expr::from(f32::NEG_INFINITY),
+            Expr::from(-0.0f64),
+            Expr::from(None::<i16>),
+            Expr::from(text.clone()),
+            Expr::from(bytes.clone()),
+        )
+    });
+
+    let rows = executor.run(query).await?;
+    assert_eq!(
+        rows,
+        [(i16::MIN, 7, f32::NEG_INFINITY, -0.0, None, text, bytes)]
+    );
+    assert!(rows[0].3.is_sign_negative());
+    Ok(())
 }
 
 #[tokio::test]
