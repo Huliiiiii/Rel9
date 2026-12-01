@@ -46,8 +46,7 @@ impl<T> Expr<T> {
         Self(Arc::new(node), PhantomData)
     }
 
-    #[doc(hidden)]
-    pub fn erase(self) -> Expr {
+    pub(super) fn erase(self) -> Expr {
         self.cast()
     }
 

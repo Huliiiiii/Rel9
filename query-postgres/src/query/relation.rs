@@ -24,8 +24,7 @@ pub struct UnnestColumn {
 }
 
 impl UnnestColumn {
-    #[doc(hidden)]
-    pub fn new<T: ArrayElement>(name: &'static str, param: Param<Vec<T>>) -> Self {
+    pub(super) fn new<T: ArrayElement>(name: &'static str, param: Param<Vec<T>>) -> Self {
         Self {
             name,
             param_id: param.id,
@@ -35,13 +34,13 @@ impl UnnestColumn {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Table {
+pub(super) struct Table {
     pub(super) name: Ident,
     pub(super) fields: Arc<[Ident]>,
 }
 
 #[derive(Debug)]
-pub(crate) enum RelationNode {
+pub(super) enum RelationNode {
     Table(Table),
     Unnest(Arc<[UnnestColumn]>),
     DerivedTable(Box<SelectAst>),
@@ -96,9 +95,9 @@ impl RelationId {
 }
 
 #[derive(Debug)]
-pub struct Relation {
+pub(crate) struct Relation {
     pub(crate) id: RelationId,
-    pub(crate) node: RelationNode,
+    pub(super) node: RelationNode,
 }
 
 impl From<TableRelation> for Relation {
@@ -136,8 +135,7 @@ impl Relation {
     }
 
     /// References one of this relation's output columns by position.
-    #[doc(hidden)]
-    pub fn column<T>(&self, field: u16) -> Expr<T> {
+    pub(super) fn column<T>(&self, field: u16) -> Expr<T> {
         self.id.column(field)
     }
 

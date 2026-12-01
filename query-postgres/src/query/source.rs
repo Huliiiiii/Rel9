@@ -14,8 +14,7 @@ pub struct Source<P> {
 }
 
 impl<P> Source<P> {
-    #[doc(hidden)]
-    pub fn unnest(columns: Vec<UnnestColumn>, bind: impl FnOnce(&Relation) -> P) -> Self {
+    pub(super) fn unnest(columns: Vec<UnnestColumn>, bind: impl FnOnce(&Relation) -> P) -> Self {
         let relation = Relation::unnest(columns);
         let projection = bind(&relation);
 

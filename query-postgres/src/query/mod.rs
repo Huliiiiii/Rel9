@@ -15,7 +15,6 @@ pub mod source;
 pub mod table;
 
 pub use expr::Expr;
-pub use operator::{BinaryOp, UnaryOp};
 pub use order::OrderExpr;
 pub use projection::{MappedProjection, OptionalRow, Projection, ProjectionExt};
 pub use rel9_core::types::Ident;

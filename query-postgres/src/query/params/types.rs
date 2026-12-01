@@ -32,13 +32,11 @@ mod sealed {
     pub trait Sealed {}
 }
 
-#[doc(hidden)]
-pub trait ParamType: sealed::Sealed {
+pub(in crate::query) trait ParamType: sealed::Sealed {
     fn ty() -> SqlType;
 }
 
-#[doc(hidden)]
-pub trait ArrayElement: ParamType {}
+pub(in crate::query) trait ArrayElement: ParamType {}
 
 macro_rules! sql_params {
     (

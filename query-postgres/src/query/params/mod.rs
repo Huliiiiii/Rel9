@@ -4,7 +4,8 @@ pub mod mode;
 pub mod record;
 mod types;
 
-pub use types::*;
+pub use types::SqlType;
+pub(super) use types::{ArrayElement, ParamType};
 
 use std::{
     marker::PhantomData,
@@ -30,7 +31,7 @@ impl InputScope {
         Self(NEXT_SCOPE.fetch_add(1, Ordering::Relaxed))
     }
 
-    pub fn param<T>(self, index: u16) -> Param<T> {
+    fn param<T>(self, index: u16) -> Param<T> {
         Param {
             id: ParamId::new(self.0, index),
             _type: PhantomData,

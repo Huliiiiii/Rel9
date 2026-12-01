@@ -8,7 +8,5 @@ mod statement;
 pub use derive_where as __derive_where;
 
 pub use query::select::Select;
-pub use query::{
-    BinaryOp, Expr, Ident, MappedProjection, OptionalRow, Projection, ProjectionExt, UnaryOp,
-};
+pub use query::{Expr, Ident, MappedProjection, OptionalRow, Projection, ProjectionExt};
 pub use statement::Statement;
