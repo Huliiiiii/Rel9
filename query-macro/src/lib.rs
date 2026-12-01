@@ -120,7 +120,9 @@ pub fn table(args: TokenStream, input: TokenStream) -> TokenStream {
 ///     pg::from(User::table()).filter(|user| user.name().eq(input.name))
 /// }).compile();
 ///
-/// let bound = query.bind(&ByRef { name: &"alice".to_string() });
+/// let name = "alice".to_owned();
+/// let input = ByRef { name: &name };
+/// let bound = query.bind(&input);
 ///
 /// assert_eq!(bound.select.statement().sql(), r#"SELECT t0."name" FROM "user" AS t0 WHERE t0."name" = $1"#);
 /// ```
