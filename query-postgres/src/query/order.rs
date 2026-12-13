@@ -1,5 +1,6 @@
 use super::Expr;
 
+#[derive(Clone, Debug)]
 pub struct OrderExpr {
     pub(crate) expr: Expr,
     pub(crate) descending: bool,

@@ -90,7 +90,7 @@ impl<P: Projection> From<Select<P, ()>> for Source<P> {
         };
 
         let relation = Relation::derived_table(Box::new(ast));
-        let projection = relation.bind_at(&projection, 0);
+        let projection = relation.bind(&projection);
 
         Self {
             relation,

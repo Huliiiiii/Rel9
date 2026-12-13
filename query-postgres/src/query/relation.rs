@@ -7,7 +7,7 @@ use rel9_core::types::{Ident, ParamId};
 
 use super::{
     Expr,
-    ast::{FromClause, SelectAst, rebind},
+    ast::{FromClause, SelectAst},
     columns::{Columns, FieldTransformer, Rebind},
     expr::ExprNode,
     mode::{self, Mode},
@@ -86,11 +86,41 @@ impl<M: Mode> FieldTransformer<M, mode::Expr> for BindColumns {
 }
 
 impl RelationId {
-    fn bind_at<M: Mode, C: Columns<M>>(self, columns: &C, index: usize) -> C::Rebound<mode::Expr> {
+    fn bind<M: Mode, C: Columns<M>>(self, columns: &C) -> C::Rebound<mode::Expr> {
         columns.map_fields(&mut BindColumns {
             relation: self,
-            index,
+            index: 0,
         })
+    }
+}
+
+pub(crate) struct TableRelation {
+    pub(crate) id: RelationId,
+    table: Table,
+}
+
+impl TableRelation {
+    pub(crate) fn bind<M: Mode, C: Columns<M>>(&self, columns: &C) -> C::Rebound<mode::Expr> {
+        self.id.bind(columns)
+    }
+
+    pub(crate) fn from_schema<C: Columns<mode::Name>>(
+        table: TableSchema<C>,
+    ) -> (Self, C::Rebound<mode::Expr>) {
+        let mut fields = Vec::new();
+        table
+            .columns
+            .visit_fields(&mut |name: &Ident| fields.push(name.clone()));
+
+        let relation = Self {
+            id: RelationId::new(),
+            table: Table {
+                name: table.name,
+                fields: fields.into(),
+            },
+        };
+        let projection = relation.bind(&table.columns);
+        (relation, projection)
     }
 }
 
@@ -139,38 +169,11 @@ impl Relation {
         self.id.column(field)
     }
 
-    pub(crate) fn bind_at<M: Mode, C: Columns<M>>(
+    pub(crate) fn bind<M: Mode, C: Columns<M>>(
         &self,
         columns: &C,
-        index: usize,
     ) -> <C as Rebind>::Rebound<mode::Expr> {
-        self.id.bind_at(columns, index)
-    }
-
-    pub(crate) fn freshen(&self, bindings: &mut Vec<(RelationId, RelationId)>) -> Self {
-        let node = match &self.node {
-            RelationNode::DerivedTable(query) => {
-                RelationNode::DerivedTable(Box::new(query.freshen(bindings.clone()).0))
-            }
-            RelationNode::Projection { from, exprs } => {
-                let from = from.freshen(bindings);
-                let exprs = exprs
-                    .iter()
-                    .map(|expr| rebind(expr.clone(), bindings))
-                    .collect();
-                RelationNode::Projection {
-                    from: Box::new(from),
-                    exprs,
-                }
-            }
-            RelationNode::Table(table) => RelationNode::Table(table.clone()),
-            RelationNode::Unnest(columns) => RelationNode::Unnest(columns.clone()),
-        };
-
-        let id = RelationId::new();
-        // Push new binding to replace all references to this relation with the new relation id.
-        bindings.push((self.id, id));
-        Self { id, node }
+        self.id.bind(columns)
     }
 }
 
@@ -181,33 +184,3 @@ impl PartialEq for Relation {
 }
 
 impl Eq for Relation {}
-
-pub(crate) struct TableRelation {
-    pub(crate) id: RelationId,
-    table: Table,
-}
-
-impl TableRelation {
-    pub(crate) fn bind<M: Mode, C: Columns<M>>(&self, columns: &C) -> C::Rebound<mode::Expr> {
-        self.id.bind_at(columns, 0)
-    }
-
-    pub(crate) fn from_schema<C: Columns<mode::Name>>(
-        table: TableSchema<C>,
-    ) -> (Self, C::Rebound<mode::Expr>) {
-        let mut fields = Vec::new();
-        table
-            .columns
-            .visit_fields(&mut |name: &Ident| fields.push(name.clone()));
-
-        let relation = Self {
-            id: RelationId::new(),
-            table: Table {
-                name: table.name,
-                fields: fields.into(),
-            },
-        };
-        let projection = relation.bind(&table.columns);
-        (relation, projection)
-    }
-}

@@ -1,12 +1,7 @@
 use std::marker::PhantomData;
 
 use crate::query::{
-    Expr, OrderExpr,
-    ast::rebind,
-    columns::{Columns, FieldTransformer},
-    mode,
-    predicate::IntoPredicates,
-    relation::RelationId,
+    Expr, OrderExpr, columns::Columns, fold::Freshen, mode, predicate::IntoPredicates,
 };
 
 use super::Select;
@@ -20,7 +15,7 @@ impl<Columns, Input: ?Sized> Select<Columns, Input> {
     }
 
     pub fn order_by(mut self, order: impl FnOnce(&Columns) -> OrderExpr) -> Self {
-        self.body.order_by(order(&self.projection));
+        self.body.orders.push(order(&self.projection));
         self
     }
 
@@ -44,20 +39,9 @@ where
     P: Columns<mode::Expr, Rebound<mode::Expr> = P>,
 {
     fn clone(&self) -> Self {
-        struct Rebind<'a> {
-            bindings: &'a [(RelationId, RelationId)],
-        }
-
-        impl FieldTransformer<mode::Expr, mode::Expr> for Rebind<'_> {
-            fn transform<T>(&mut self, field: &Expr<T>) -> Expr<T> {
-                rebind(field.clone(), self.bindings)
-            }
-        }
-
-        let (body, bindings) = self.body.freshen(Vec::new());
-        let projection = self.projection.map_fields(&mut Rebind {
-            bindings: &bindings,
-        });
+        let mut freshen = Freshen::default();
+        let body = freshen.fold_body(&self.body);
+        let projection = self.projection.map_fields(&mut freshen);
         Self {
             body,
             projection,

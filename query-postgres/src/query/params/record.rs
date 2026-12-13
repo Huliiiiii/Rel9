@@ -3,7 +3,7 @@ use std::ops::Deref;
 use crate::query::{
     columns::{Columns, FieldTransformer, Rebind},
     mode::{self, Name},
-    relation::UnnestColumn,
+    relation::{Relation, UnnestColumn},
     source::Source,
 };
 
@@ -106,11 +106,12 @@ where
     K::Fields: ArrayFields,
 {
     pub fn unnest(self) -> Source<<K::Names as Rebind>::Rebound<mode::Expr>> {
-        let names = K::names();
-
-        Source::unnest(K::Fields::columns(self.scope, K::NAMES), |relation| {
-            relation.bind_at(&names, 0)
-        })
+        let relation = Relation::unnest(K::Fields::columns(self.scope, K::NAMES));
+        let projection = relation.bind(&K::names());
+        Source {
+            relation,
+            projection,
+        }
     }
 }
 

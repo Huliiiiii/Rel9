@@ -40,7 +40,7 @@ fn reused_join_sources_keep_outer_scope() {
                     .clone()
             })
     });
-    let template = query.compile();
+    let template = query.clone().compile();
     let statement = template.statement();
 
     assert_sql!(

@@ -3,7 +3,7 @@ use crate::query::{
     ast::FromClause,
     columns::{Columns, Rebind},
     mode,
-    relation::{Relation, TableRelation, UnnestColumn},
+    relation::{Relation, TableRelation},
     table::TableSchema,
 };
 
@@ -13,25 +13,13 @@ pub struct Source<P> {
     pub(crate) projection: P,
 }
 
-impl<P> Source<P> {
-    pub(super) fn unnest(columns: Vec<UnnestColumn>, bind: impl FnOnce(&Relation) -> P) -> Self {
-        let relation = Relation::unnest(columns);
-        let projection = bind(&relation);
-
-        Self {
-            relation,
-            projection,
-        }
-    }
-}
-
 impl<P: Projection> Source<P> {
     pub(super) fn project(from: FromClause, projection: P) -> Self {
         let mut exprs = Vec::new();
         projection.visit_fields(&mut |expr: Expr| exprs.push(expr));
 
         let relation = Relation::project(from, exprs);
-        let projection = relation.bind_at(&projection, 0);
+        let projection = relation.bind(&projection);
         Self {
             relation,
             projection,

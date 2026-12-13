@@ -4,8 +4,8 @@ use rel9_core::types::ParamId;
 
 use crate::{
     query::{
-        Expr,
-        ast::{JoinKind, Order, SelectAst},
+        Expr, OrderExpr,
+        ast::{JoinKind, SelectAst},
         expr::ExprNode,
         literal::Literal,
         operator::{BinaryOp, UnaryOp},
@@ -300,7 +300,7 @@ impl Renderer {
     }
 
     #[inline(always)]
-    fn render_orders(&mut self, orders: &[Order], scope: &Scope<'_>) {
+    fn render_orders(&mut self, orders: &[OrderExpr], scope: &Scope<'_>) {
         self.render_list(orders, " ORDER BY ", ", ", "", |renderer, order| {
             renderer.render_expr(&order.expr, scope);
             if order.descending {
